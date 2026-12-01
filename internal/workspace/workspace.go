@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -125,6 +127,7 @@ func (w *Workspace) UpdateSettings(fn func(*appsettings.Settings)) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	next := w.settings
+	next.PinnedProxies = maps.Clone(w.settings.PinnedProxies)
 	fn(&next)
 	if err := appsettings.Save(w.Dir, next); err != nil {
 		return err
@@ -135,6 +138,42 @@ func (w *Workspace) UpdateSettings(fn func(*appsettings.Settings)) error {
 		return w.rebuildService()
 	}
 	return nil
+}
+
+// SetPinnedProxy records a manual node selection so reloads and restarts keep it locked.
+func (w *Workspace) SetPinnedProxy(group, proxy string) error {
+	return w.UpdateSettings(func(s *appsettings.Settings) {
+		if s.PinnedProxies == nil {
+			s.PinnedProxies = map[string]string{}
+		}
+		s.PinnedProxies[group] = proxy
+	})
+}
+
+// ClearPinnedProxy removes a saved manual lock so URLTest/Fallback can select automatically again.
+func (w *Workspace) ClearPinnedProxy(group string) error {
+	return w.UpdateSettings(func(s *appsettings.Settings) {
+		delete(s.PinnedProxies, group)
+	})
+}
+
+// ApplyPinnedProxies re-applies saved manual node locks to a running core (best-effort).
+func (w *Workspace) ApplyPinnedProxies(ctx context.Context) {
+	pins := maps.Clone(w.Settings().PinnedProxies)
+	if len(pins) == 0 {
+		return
+	}
+	proxies, err := w.client.Proxies(ctx)
+	if err != nil {
+		return
+	}
+	for group, node := range pins {
+		g, ok := proxies[group]
+		if !ok || !slices.Contains(g.All, node) {
+			continue
+		}
+		_ = w.client.SelectProxy(ctx, group, node)
+	}
 }
 
 func (w *Workspace) CoreInstalled() bool {
@@ -196,6 +235,7 @@ func (w *Workspace) applyLocked(ctx context.Context) error {
 		if err := w.client.ReloadConfig(ctx, w.ConfigPath); err != nil {
 			return fmt.Errorf("配置已生成，但热重载失败: %w", err)
 		}
+		w.ApplyPinnedProxies(ctx)
 		return w.verifyListeners(ctx, cfg)
 	}
 	return nil
@@ -293,6 +333,7 @@ func (w *Workspace) startLocked(ctx context.Context) error {
 	if err := w.waitForAPI(ctx, 15*time.Second); err != nil {
 		return err
 	}
+	w.ApplyPinnedProxies(ctx)
 	return w.verifyListeners(ctx, cfg)
 }
 
@@ -323,6 +364,7 @@ func (w *Workspace) Restart(ctx context.Context) error {
 	if err := w.waitForAPI(ctx, 15*time.Second); err != nil {
 		return err
 	}
+	w.ApplyPinnedProxies(ctx)
 	return w.verifyListeners(ctx, cfg)
 }
 

@@ -92,6 +92,9 @@ func Generate(profile []byte, overrides []NamedOverride, m appsettings.Managed, 
 		disableTun(root)
 	}
 
+	// Persist manual selections in mihomo's cache.db unless the profile explicitly disabled it.
+	ensureStoreSelected(root)
+
 	// The control API is always Tlash's: a unix socket, plus TCP only when explicitly enabled.
 	setKey(root, "external-controller-unix", strNode(socketPath))
 	if m.ExternalController != "" {
@@ -208,5 +211,21 @@ func dropSamePort(root *yaml.Node, mixed int) {
 		if n := lookup(root, key); n != nil && n.Value == strconv.Itoa(mixed) {
 			deleteKey(root, key)
 		}
+	}
+}
+
+// ensureStoreSelected sets profile.store-selected: true when not already configured,
+// so mihomo remembers manual node choices across restarts.
+func ensureStoreSelected(root *yaml.Node) {
+	prof := lookup(root, "profile")
+	if prof == nil {
+		prof = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		setKey(root, "profile", prof)
+	}
+	if prof.Kind != yaml.MappingNode {
+		return
+	}
+	if lookup(prof, "store-selected") == nil {
+		setKey(prof, "store-selected", boolNode(true))
 	}
 }

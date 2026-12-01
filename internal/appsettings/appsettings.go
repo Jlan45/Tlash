@@ -30,6 +30,9 @@ type Settings struct {
 	Managed       Managed `yaml:"managed"`
 	Tasks         Tasks   `yaml:"tasks"`
 	Gateway       Gateway `yaml:"gateway"`
+	// PinnedProxies remembers manual node selections (group -> node) so reloads/restarts
+	// keep them locked and url-test won't override them.
+	PinnedProxies map[string]string `yaml:"pinned_proxies,omitempty"`
 	// AutoDelayTestOff stops the TUI from delay-testing a proxy group when it's shown.
 	AutoDelayTestOff bool `yaml:"auto_delay_test_off,omitempty"`
 }

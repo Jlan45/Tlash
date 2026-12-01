@@ -851,3 +851,54 @@ func TestSelfUpdateInSettings(t *testing.T) {
 		t.Fatalf("expected version input form, got %+v", app.form)
 	}
 }
+
+func TestURLTestSelectPinsEvenWhenAlreadyCurrent(t *testing.T) {
+	var selected, unfixed bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/proxies/"):
+			selected = true
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/proxies/"):
+			unfixed = true
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/proxies":
+			fixed := ""
+			if selected && !unfixed {
+				fixed = "hk"
+			}
+			fmt.Fprintf(w, `{"proxies":{"GLOBAL":{"name":"GLOBAL","type":"Selector","all":["自动"]},"自动":{"name":"自动","type":"URLTest","all":["hk","jp"],"now":"hk","fixed":%q},"hk":{"name":"hk","type":"Shadowsocks"},"jp":{"name":"jp","type":"Shadowsocks"}}}`, fixed)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	dir, _ := os.MkdirTemp("", "tlpin")
+	defer os.RemoveAll(dir)
+	ws, err := workspace.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep, _ := mihomoapi.ParseEndpoint(srv.URL)
+	app := New(Options{Client: mihomoapi.New(ep, ""), Workspace: ws, DelayTest: mihomoapi.DelayTest{URL: "http://x", Timeout: time.Second}})
+	defer app.Close()
+	app.Update(teaWindowSize(120, 30))
+
+	// Focus 代理组 and enter 节点 tab: "hk" is already Now, but Fixed is "".
+	press(app, panelKey(t, app, "代理组"), "right", "enter")
+	if !selected {
+		t.Fatal("enter on URLTest current node did not call SelectProxy to pin it")
+	}
+	if got := ws.Settings().PinnedProxies["自动"]; got != "hk" {
+		t.Fatalf("PinnedProxies[自动] = %q, want hk", got)
+	}
+	// Unfix clears both mihomo and persisted pin.
+	press(app, "u")
+	if !unfixed {
+		t.Fatal("u did not call UnfixProxy")
+	}
+	if got := ws.Settings().PinnedProxies["自动"]; got != "" {
+		t.Fatalf("PinnedProxies[自动] after unfix = %q, want empty", got)
+	}
+}

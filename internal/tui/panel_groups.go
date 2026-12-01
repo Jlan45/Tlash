@@ -184,9 +184,15 @@ func (p *groupsPanel) actions() []action {
 			if g.Fixed == "" {
 				return notify("该组没有固定的节点")
 			}
-			c := p.sess.client
+			c, ws := p.sess.client, p.sess.ws
 			return apiCall("取消固定失败", "已取消固定，恢复自动选择", func(ctx context.Context) error {
-				return c.UnfixProxy(ctx, g.Name)
+				if err := c.UnfixProxy(ctx, g.Name); err != nil {
+					return err
+				}
+				if ws != nil {
+					_ = ws.ClearPinnedProxy(g.Name)
+				}
+				return nil
 			}, p.fetch())
 		}},
 	}, acts...)
@@ -228,12 +234,25 @@ func (p *groupsPanel) selectNode() tea.Cmd {
 	if !canSelect(g.Type) {
 		return notify(g.Type + " 类型的组不能手动选择节点")
 	}
-	if g.Now == node && g.Fixed == "" {
+	if g.Type == "Selector" && g.Now == node {
 		return nil
 	}
-	c := p.sess.client
-	return apiCall("切换节点失败", g.Name+" → "+node, func(ctx context.Context) error {
-		return c.SelectProxy(ctx, g.Name, node)
+	if g.Type != "Selector" && g.Fixed == node {
+		return nil
+	}
+	c, ws := p.sess.client, p.sess.ws
+	okText := g.Name + " → " + node
+	if g.Type != "Selector" {
+		okText += "（已锁定）"
+	}
+	return apiCall("切换节点失败", okText, func(ctx context.Context) error {
+		if err := c.SelectProxy(ctx, g.Name, node); err != nil {
+			return err
+		}
+		if ws != nil {
+			_ = ws.SetPinnedProxy(g.Name, node)
+		}
+		return nil
 	}, p.fetch())
 }
 
@@ -423,7 +442,9 @@ func (p *groupsPanel) renderGrid(g mihomoapi.Proxy, members []string, nameW, cel
 // nodeCell is a compact grid entry: mark, name and delay.
 func (p *groupsPanel) nodeCell(g mihomoapi.Proxy, name string, nameW int) string {
 	mark := "○"
-	if g.Now == name {
+	if g.Fixed == name {
+		mark = styleAccent.Render("📌")
+	} else if g.Now == name {
 		mark = styleAccent.Render("●")
 	}
 	return mark + " " + padRight(ansi.Truncate(name, nameW, "…"), nameW) + " " + padLeft(p.delayLabel(g, name), 7)
@@ -445,7 +466,9 @@ func (p *groupsPanel) delayLabel(g mihomoapi.Proxy, name string) string {
 func (p *groupsPanel) nodeRow(g mihomoapi.Proxy, name string, nameW int) string {
 	node := p.proxies[name]
 	mark := "○"
-	if g.Now == name {
+	if g.Fixed == name {
+		mark = styleAccent.Render("📌")
+	} else if g.Now == name {
 		mark = styleAccent.Render("●")
 	}
 	udp := "   "

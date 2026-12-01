@@ -61,6 +61,25 @@ func TestGenerateEnablesTCPController(t *testing.T) {
 	}
 }
 
+func TestGenerateSetsStoreSelectedByDefault(t *testing.T) {
+	out, err := Generate([]byte(MinimalProfile), nil, appsettings.Managed{}, nil, "/s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "store-selected: true") {
+		t.Fatalf("expected store-selected: true by default:\n%s", out)
+	}
+	// Explicit false in profile is preserved.
+	explicit := MinimalProfile + "profile:\n  store-selected: false\n"
+	out2, err := Generate([]byte(explicit), nil, appsettings.Managed{}, nil, "/s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out2), "store-selected: false") {
+		t.Fatalf("explicit store-selected: false was overwritten:\n%s", out2)
+	}
+}
+
 func TestGenerateRejectsNonMapping(t *testing.T) {
 	if _, err := Generate([]byte("- a\n- b\n"), nil, appsettings.Managed{}, nil, "/s"); err == nil {
 		t.Error("want error for list document")
