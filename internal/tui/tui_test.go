@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/Jlan45/Tlash/internal/mihomoapi"
 	"github.com/Jlan45/Tlash/internal/override"
 	"github.com/Jlan45/Tlash/internal/profile"
+	"github.com/Jlan45/Tlash/internal/selfupdate"
 	"github.com/Jlan45/Tlash/internal/workspace"
 )
 
@@ -803,5 +806,48 @@ func TestSettingsBusyGuardPreventsConcurrentReload(t *testing.T) {
 	nm, ok := cmd().(notifyMsg)
 	if !ok || !strings.Contains(nm.text, "请稍候") {
 		t.Fatalf("expected busy toast, got %#v", nm)
+	}
+}
+
+func TestSelfUpdateInSettings(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `[{"tag_name":"v9.9.9","published_at":"2026-12-01T00:00:00Z"}]`)
+	}))
+	defer srv.Close()
+
+	dir, _ := os.MkdirTemp("", "tlself")
+	defer os.RemoveAll(dir)
+	ws, err := workspace.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := New(Options{Client: ws.Client(), Workspace: ws, DelayTest: mihomoapi.DelayTest{URL: "http://x", Timeout: time.Second}})
+	defer app.Close()
+	app.Update(teaWindowSize(130, 40))
+
+	sp := app.panels[len(app.panels)-1].(*settingsPanel)
+	sp.newUpdater = func(mirror string) *selfupdate.Updater {
+		return &selfupdate.Updater{Mirror: mirror, APIBase: srv.URL, DownloadBase: srv.URL, HTTP: srv.Client()}
+	}
+
+	// Navigate to 设置 → Tlash 更新 (last category).
+	press(app, panelKey(t, app, "设置"), "G")
+	if got := sp.category().name; got != "Tlash 更新" {
+		t.Fatalf("last category = %q, want Tlash 更新", got)
+	}
+	// Enter main panel and press enter on 当前版本 -> checks latest and shows confirm popup.
+	press(app, "right", "enter")
+	if app.confirm == nil || !strings.Contains(app.confirm.prompt, "v9.9.9") {
+		t.Fatalf("expected self-update confirm for v9.9.9, got %+v", app.confirm)
+	}
+	// Cancel confirm via → + enter.
+	press(app, "right", "enter")
+	if app.confirm != nil {
+		t.Fatal("confirm did not close")
+	}
+	// Move to 指定版本升级 and press enter -> opens version form.
+	press(app, "down", "down", "enter")
+	if app.form == nil || app.form.title != "指定版本升级 Tlash" {
+		t.Fatalf("expected version input form, got %+v", app.form)
 	}
 }

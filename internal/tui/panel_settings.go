@@ -14,8 +14,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Jlan45/Tlash/internal/appsettings"
+	"github.com/Jlan45/Tlash/internal/buildinfo"
 	"github.com/Jlan45/Tlash/internal/corebinary"
 	"github.com/Jlan45/Tlash/internal/mihomoapi"
+	"github.com/Jlan45/Tlash/internal/selfupdate"
 	"github.com/Jlan45/Tlash/internal/webui"
 	"github.com/Jlan45/Tlash/internal/workspace"
 )
@@ -41,6 +43,15 @@ type settingsStateMsg struct {
 type latestCoreMsg struct {
 	release corebinary.Release
 	err     error
+}
+
+type latestSelfMsg struct {
+	tag string
+	err error
+}
+
+type selfUpdatedMsg struct {
+	version string
 }
 
 type dnsQueryMsg struct {
@@ -76,6 +87,9 @@ type settingsPanel struct {
 	cursors    map[string]*cursorList
 
 	checkingCore bool
+	checkingSelf bool
+	updatedSelf  string
+	newUpdater   func(mirror string) *selfupdate.Updater
 	progress     *atomic.Int64
 	lookup       string
 	// promptedFor is the pending gateway deadline already asked about.
@@ -83,7 +97,7 @@ type settingsPanel struct {
 }
 
 func newSettingsPanel(sess *session) *settingsPanel {
-	p := &settingsPanel{sess: sess, cursors: map[string]*cursorList{}}
+	p := &settingsPanel{sess: sess, cursors: map[string]*cursorList{}, newUpdater: selfupdate.New}
 	if sess.ws != nil {
 		p.categories = []settingsCategory{
 			{name: "内核", items: p.coreItems, actions: p.coreActions},
@@ -96,7 +110,10 @@ func newSettingsPanel(sess *session) *settingsPanel {
 			{name: "环境变量", items: p.envItems},
 		}
 	}
-	p.categories = append(p.categories, settingsCategory{name: "工具", items: p.toolItems, footer: func() string { return p.lookup }})
+	p.categories = append(p.categories,
+		settingsCategory{name: "工具", items: p.toolItems, footer: func() string { return p.lookup }},
+		settingsCategory{name: "Tlash 更新", items: p.selfItems},
+	)
 	return p
 }
 
@@ -171,6 +188,14 @@ func (p *settingsPanel) update(msg tea.Msg) tea.Cmd {
 			return notifyErr("检查更新失败", msg.err)
 		}
 		return p.confirmDownload(msg.release)
+	case latestSelfMsg:
+		p.checkingSelf = false
+		if msg.err != nil {
+			return notifyErr("检查 Tlash 更新失败", msg.err)
+		}
+		return p.confirmSelfUpdate(msg.tag)
+	case selfUpdatedMsg:
+		p.updatedSelf = msg.version
 	case jobDoneMsg:
 		if strings.HasPrefix(msg.key, "tasks") || msg.key == "geo-update" || msg.key == "gateway" || msg.key == "login-env" {
 			return p.refresh()
@@ -712,6 +737,97 @@ func (p *settingsPanel) toolItems() []settingItem {
 			return apiCall("清空失败", "已清空 DNS 缓存", func(ctx context.Context) error { return c.FlushDNS(ctx) })
 		}},
 	}
+}
+
+func (p *settingsPanel) selfMirror() string {
+	if p.sess.ws != nil {
+		return p.sess.ws.Settings().Mirror
+	}
+	return ""
+}
+
+func (p *settingsPanel) selfItems() []settingItem {
+	variant := "标准版"
+	if webui.Lite {
+		variant = "精简版"
+	}
+	ver := buildinfo.Version + styleDim.Render("（"+variant+"）")
+	switch {
+	case p.checkingSelf:
+		ver += styleDim.Render("  检查更新中…")
+	case p.sess.busy["self-update"] != "":
+		ver += styleWarn.Render("  " + p.sess.busy["self-update"] + "…")
+	case p.updatedSelf != "":
+		ver += styleOK.Render("  已升级到 " + p.updatedSelf + "（重启生效）")
+	}
+	items := []settingItem{
+		{label: "当前版本", value: ver, hint: "enter 检查更新", edit: p.checkSelfUpdate},
+		{label: "检查更新", value: styleDim.Render("从 GitHub 获取最新 Tlash 版本"), hint: "enter 检查并升级", edit: p.checkSelfUpdate},
+		{label: "指定版本升级", value: styleDim.Render("手动输入版本号下载安装"), hint: "enter 输入版本号", edit: p.promptSelfUpdateVersion},
+	}
+	if p.sess.ws != nil {
+		mirror := "直连 GitHub"
+		if m := p.selfMirror(); m != "" {
+			mirror = m
+		}
+		items = append(items, settingItem{label: "下载镜像", value: mirror, hint: "enter 修改", edit: p.editMirror})
+	}
+	return items
+}
+
+func (p *settingsPanel) checkSelfUpdate() tea.Cmd {
+	if p.checkingSelf {
+		return nil
+	}
+	if text := p.sess.busy["self-update"]; text != "" {
+		return notify(text + "，请稍候")
+	}
+	p.checkingSelf = true
+	u := p.newUpdater(p.selfMirror())
+	return func() tea.Msg {
+		tag, err := u.Latest(context.Background())
+		return latestSelfMsg{tag: tag, err: err}
+	}
+}
+
+func (p *settingsPanel) confirmSelfUpdate(tag string) tea.Cmd {
+	prompt := fmt.Sprintf("发现 Tlash 新版本 %s（当前 %s），立即升级？\n升级完成后重启 tlash 生效，不影响内核运行。", tag, buildinfo.Version)
+	if tag == buildinfo.Version {
+		prompt = fmt.Sprintf("当前已是最新版本 %s，是否重新安装？", tag)
+	}
+	return askConfirm(prompt, func() tea.Cmd { return p.installSelfUpdate(tag) })
+}
+
+func (p *settingsPanel) promptSelfUpdateVersion() tea.Cmd {
+	return showForm(newInputForm("指定版本升级 Tlash", func(v []string) tea.Cmd {
+		tag := strings.TrimSpace(v[0])
+		if tag == "" {
+			return notify("请输入版本号，例如 v0.1.0-alpha.17")
+		}
+		return p.installSelfUpdate(tag)
+	}).addText("版本号", "", "v0.1.0-alpha.17", "无法访问 api.github.com 时可手动指定版本号"))
+}
+
+func (p *settingsPanel) installSelfUpdate(tag string) tea.Cmd {
+	u := p.newUpdater(p.selfMirror())
+	var installed string
+	return p.sess.job("self-update", "升级 Tlash "+tag, func(ctx context.Context) (string, error) {
+		target, err := selfupdate.Executable()
+		if err != nil {
+			return "", err
+		}
+		ver, err := u.Install(ctx, tag, target)
+		if err != nil {
+			return "", err
+		}
+		installed = ver
+		return "已升级 Tlash：" + ver + "（重启 tlash 生效）", nil
+	}, func() tea.Msg {
+		if installed != "" {
+			return selfUpdatedMsg{version: installed}
+		}
+		return nil
+	})
 }
 
 func renderDNSResult(msg dnsQueryMsg) string {
