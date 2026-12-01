@@ -5,14 +5,19 @@ set -eu
 
 qemu_for() {
 	case "$1" in
-	amd64 | 386) echo "" ;;
-	arm64) echo qemu-aarch64-static ;;
-	armv5 | armv6 | armv7) echo qemu-arm-static ;;
-	mips) echo qemu-mips-static ;;
-	mipsle) echo qemu-mipsel-static ;;
-	riscv64) echo qemu-riscv64-static ;;
+	amd64 | 386) echo ""; return ;;
+	arm64) q=aarch64 ;;
+	armv5 | armv6 | armv7) q=arm ;;
+	mips) q=mips ;;
+	mipsle) q=mipsel ;;
+	riscv64) q=riscv64 ;;
 	*) echo "unknown arch $1" >&2; exit 1 ;;
 	esac
+	if command -v "qemu-${q}" >/dev/null 2>&1; then
+		echo "qemu-${q}"
+	else
+		echo "qemu-${q}-static"
+	fi
 }
 
 tmp="$(mktemp -d)"

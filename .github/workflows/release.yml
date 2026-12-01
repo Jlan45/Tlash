@@ -21,7 +21,7 @@ jobs:
         run: UPX_BIN="$(scripts/fetch-upx.sh)" scripts/build-release.sh "${GITHUB_REF_NAME}"
       - name: Run every build under qemu-user
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user >/dev/null
           scripts/smoke-test-release.sh
       - name: Publish GitHub release
         env:
