@@ -23,10 +23,11 @@ type overrideEditedMsg struct {
 
 type overridesPanel struct {
 	panelBase
-	sess    *session
-	items   []override.Override
-	loadErr error
-	content fileCache
+	sess     *session
+	items    []override.Override
+	loadErr  error
+	content  fileCache
+	infoActs cursorList
 
 	// The preview is regenerated only after something that could change it.
 	previewGen  int
@@ -37,9 +38,28 @@ type overridesPanel struct {
 
 func newOverridesPanel(sess *session) *overridesPanel { return &overridesPanel{sess: sess} }
 
-func (p *overridesPanel) title() string     { return "覆写" }
-func (p *overridesPanel) tabs() []string    { return []string{"内容", "最终配置预览"} }
-func (p *overridesPanel) activate() tea.Cmd { return p.reload() }
+func (p *overridesPanel) title() string            { return "覆写" }
+func (p *overridesPanel) tabs() []string           { return []string{"内容", "最终配置预览"} }
+func (p *overridesPanel) activate() tea.Cmd        { return p.reload() }
+func (p *overridesPanel) interactive(tab int) bool { return tab == 0 }
+
+func (p *overridesPanel) sideEnter() (tea.Cmd, bool) {
+	if p.ls.cursor == len(p.items) {
+		return showForm(p.addForm()), true
+	}
+	return nil, false
+}
+
+func (p *overridesPanel) addForm() *inputForm {
+	ws := p.sess.ws
+	return newInputForm("新建覆写", func(v []string) tea.Cmd {
+		o, err := ws.AddOverride(v[0])
+		if err != nil {
+			return notifyErr("新建失败", err)
+		}
+		return tea.Sequence(p.reload(), p.edit(o))
+	}).addText("名称", "", "例如：自定义规则", "创建后打开编辑器；默认未启用，编辑完可启用")
+}
 
 func (p *overridesPanel) reload() tea.Cmd {
 	store := p.sess.ws.Overrides
@@ -64,7 +84,7 @@ func (p *overridesPanel) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case overridesMsg:
 		p.items, p.loadErr = msg.items, msg.err
-		p.ls.clamp(len(p.items))
+		p.ls.clamp(len(p.items) + 1)
 		p.previewGen++
 	case jobDoneMsg, profilesMsg:
 		p.previewGen++
@@ -83,15 +103,7 @@ func (p *overridesPanel) update(msg tea.Msg) tea.Cmd {
 func (p *overridesPanel) actions() []action {
 	ws, sess := p.sess.ws, p.sess
 	acts := []action{
-		{"a", "新建覆写", func() tea.Cmd {
-			return showForm(newInputForm("新建覆写", func(v []string) tea.Cmd {
-				o, err := ws.AddOverride(v[0])
-				if err != nil {
-					return notifyErr("新建失败", err)
-				}
-				return tea.Sequence(p.reload(), p.edit(o))
-			}).addText("名称", "", "例如：自定义规则", "创建后打开编辑器；默认未启用，编辑完按 space 启用"))
-		}},
+		{"a", "新建覆写", func() tea.Cmd { return showForm(p.addForm()) }},
 		{"B", "回退到上一份运行配置", func() tea.Cmd {
 			return askConfirm("回退到上一份运行配置？\n只交换生成的配置文件，不改动订阅和覆写。", func() tea.Cmd {
 				return sess.job("config-rollback", "回退配置", func(ctx context.Context) (string, error) {
@@ -151,6 +163,29 @@ func (p *overridesPanel) actions() []action {
 	}, acts...)
 }
 
+func (p *overridesPanel) mainOverrideActions() []action {
+	if p.ls.cursor == len(p.items) {
+		return []action{{"a", "新建覆写", func() tea.Cmd { return showForm(p.addForm()) }}}
+	}
+	return p.actions()
+}
+
+func (p *overridesPanel) mainKey(tab int, msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if tab != 0 {
+		return nil, false
+	}
+	return nil, p.infoActs.key(msg, len(p.mainOverrideActions()))
+}
+
+func (p *overridesPanel) mainActions(tab int) []action {
+	if tab != 0 {
+		return nil
+	}
+	return []action{{"enter", "执行选中操作", func() tea.Cmd {
+		return runCursorAction(p.mainOverrideActions(), &p.infoActs)
+	}}}
+}
+
 func (p *overridesPanel) scopeLabel(o override.Override) string {
 	if len(o.Profiles) == 0 {
 		return "全部订阅"
@@ -168,8 +203,8 @@ func (p *overridesPanel) scopeLabel(o override.Override) string {
 
 func (p *overridesPanel) rows(w int) []string {
 	nameW := max(w-14, 6)
-	out := make([]string, len(p.items))
-	for i, o := range p.items {
+	out := make([]string, 0, len(p.items)+1)
+	for _, o := range p.items {
 		mark := styleDim.Render("○")
 		if o.Enabled {
 			mark = styleOK.Render("●")
@@ -178,8 +213,9 @@ func (p *overridesPanel) rows(w int) []string {
 		if len(o.Profiles) > 0 {
 			scope = "限定"
 		}
-		out[i] = mark + " " + padRight(ansi.Truncate(o.Name, nameW, "…"), nameW) + " " + styleDim.Render(scope)
+		out = append(out, mark+" "+padRight(ansi.Truncate(o.Name, nameW, "…"), nameW)+" "+styleDim.Render(scope))
 	}
+	out = append(out, styleAccent.Render("+ 新建覆写"))
 	return out
 }
 
@@ -199,8 +235,11 @@ func (p *overridesPanel) renderMain(tab, w, h int, focused bool) string {
 	}
 	cur, ok := p.current()
 	if !ok {
-		return styleDim.Render("还没有覆写。按 a 新建，例如在订阅规则前插入自定义规则：") + "\n\n" +
-			styleDim.Render("  +rules:\n    - DOMAIN-SUFFIX,example.com,DIRECT")
+		acts := p.mainOverrideActions()
+		return styleTitle.Render("新建覆写") + "\n\n" +
+			styleDim.Render("在订阅规则或配置上叠加自定义片段，例如：") + "\n" +
+			styleDim.Render("  +rules:\n    - DOMAIN-SUFFIX,example.com,DIRECT") + "\n\n" +
+			renderActionRows(acts, &p.infoActs, w, max(h-7, 1), focused)
 	}
 	path := p.sess.ws.Overrides.ContentPath(cur.ID)
 	content, err := p.content.read(path)
@@ -212,5 +251,8 @@ func (p *overridesPanel) renderMain(tab, w, h int, focused bool) string {
 		state = styleOK.Render("启用")
 	}
 	head := fmt.Sprintf("%s  %s · %s", styleBold.Render(cur.Name), state, p.scopeLabel(cur))
-	return head + "\n" + styleDim.Render("# "+path+"（e 编辑）") + "\n" + content
+	acts := p.mainOverrideActions()
+	actH := min(len(acts), max(h/2, 1))
+	actBlock := renderActionRows(acts, &p.infoActs, w, actH, focused)
+	return head + "\n" + actBlock + "\n\n" + styleDim.Render("# "+path) + "\n" + content
 }

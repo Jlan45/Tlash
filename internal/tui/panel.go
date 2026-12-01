@@ -120,6 +120,28 @@ func (c *cursorList) renderRows(rows []string, w, h int, focused bool) []string 
 	return out
 }
 
+// renderActionRows formats actions as selectable rows for a main-panel cursorList.
+func renderActionRows(acts []action, cl *cursorList, w, h int, focused bool) string {
+	rows := make([]string, len(acts))
+	for i, ac := range acts {
+		prefix := "  "
+		if i == cl.cursor && focused {
+			prefix = "▸ "
+		}
+		rows[i] = prefix + ac.desc
+	}
+	return strings.Join(cl.renderRows(rows, w, h, focused), "\n")
+}
+
+// runCursorAction runs the currently highlighted action in a cursorList.
+func runCursorAction(acts []action, cl *cursorList) tea.Cmd {
+	if len(acts) == 0 {
+		return nil
+	}
+	cl.clamp(len(acts))
+	return acts[cl.cursor].run()
+}
+
 // drawBox draws a rounded box of exactly w×h cells with title set into the top border.
 // h == 1 collapses the box to its title line.
 func drawBox(title string, body []string, w, h int, focused bool) string {

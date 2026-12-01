@@ -49,7 +49,7 @@ type dnsQueryMsg struct {
 	err    error
 }
 
-// settingItem is one row in a settings category; step handles ←/→ (and enter) for
+// settingItem is one row in a settings category; step handles enter for
 // switchable values, while edit handles enter for text inputs or actions.
 type settingItem struct {
 	label string
@@ -208,23 +208,7 @@ func (p *settingsPanel) mainActions(int) []action {
 func (p *settingsPanel) mainKey(_ int, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	items := p.category().items()
 	cur := p.cursor(p.category().name)
-	if cur.key(msg, len(items)) {
-		return nil, true
-	}
-	cur.clamp(len(items))
-	switch msg.String() {
-	case "left":
-		if len(items) > 0 && items[cur.cursor].step != nil {
-			return items[cur.cursor].step(-1), true
-		}
-		return nil, true
-	case "right":
-		if len(items) > 0 && items[cur.cursor].step != nil {
-			return items[cur.cursor].step(1), true
-		}
-		return nil, true
-	}
-	return nil, false
+	return nil, cur.key(msg, len(items))
 }
 
 func (p *settingsPanel) renderMain(_ int, w, h int, focused bool) string {
@@ -246,7 +230,7 @@ func (p *settingsPanel) renderMain(_ int, w, h int, focused bool) string {
 	}
 	head := styleTitle.Render(c.name)
 	if !focused && len(items) > 0 {
-		head += styleDim.Render("  enter 进入后逐项修改")
+		head += styleDim.Render("  → / enter 进入后逐项修改")
 	}
 	footer := ""
 	if c.footer != nil {
@@ -281,7 +265,7 @@ func (p *settingsPanel) managedItems(rows []managedRow) []settingItem {
 		}
 		r := r
 		if r.isBool || r.options != nil {
-			items[i] = settingItem{label: r.label, value: val, hint: joinHint(r.hint, "←→ 切换"), step: func(delta int) tea.Cmd { return stepManaged(p.sess, r, delta) }}
+			items[i] = settingItem{label: r.label, value: val, hint: joinHint(r.hint, "enter 切换"), step: func(delta int) tea.Cmd { return stepManaged(p.sess, r, delta) }}
 		} else {
 			items[i] = settingItem{label: r.label, value: val, hint: joinHint(r.hint, "enter 修改"), edit: func() tea.Cmd { return editManaged(p.sess, r) }}
 		}
@@ -311,13 +295,13 @@ func (p *settingsPanel) takeoverManaged(block string) bool {
 
 func (p *settingsPanel) takeoverItems(rows []managedRow, block string) []settingItem {
 	if !p.takeoverManaged(block) {
-		return []settingItem{{label: "状态", value: styleDim.Render("使用订阅自带的配置"), hint: "←→ 切换（由 Tlash 接管）", step: func(int) tea.Cmd { return p.toggleTakeover(block) }}}
+		return []settingItem{{label: "状态", value: styleDim.Render("使用订阅自带的配置"), hint: "enter 切换（由 Tlash 接管）", step: func(int) tea.Cmd { return p.toggleTakeover(block) }}}
 	}
 	note := "覆盖订阅 dns 块中的这些项，其他项保留"
 	if block == "sniffer" {
 		note = "整体替换订阅的 sniffer 块"
 	}
-	items := []settingItem{{label: "状态", value: styleOK.Render("由 Tlash 接管"), hint: note + " · ←→ 交还订阅", step: func(int) tea.Cmd { return p.toggleTakeover(block) }}}
+	items := []settingItem{{label: "状态", value: styleOK.Render("由 Tlash 接管"), hint: note + " · enter 交还订阅", step: func(int) tea.Cmd { return p.toggleTakeover(block) }}}
 	return append(items, p.managedItems(rows)...)
 }
 
@@ -375,16 +359,17 @@ func (p *settingsPanel) coreItems() []settingItem {
 		state = styleOK.Render("● 运行中")
 	}
 	items := []settingItem{
-		{label: "当前版本", value: version, hint: "D 下载 / 升级", edit: acts["D"]},
-		{label: "上一版本", value: prev, hint: "b 回滚", edit: acts["b"]},
-		{label: "更新通道", value: channelLabel(settings.Core.Channel), hint: "←→ 切换（切换后按 D 下载）", step: func(int) tea.Cmd { return p.toggleChannel() }},
+		{label: "当前版本", value: version, hint: "enter 下载 / 升级", edit: acts["D"]},
+		{label: "上一版本", value: prev, hint: "enter 回滚", edit: acts["b"]},
+		{label: "导入内核", value: styleDim.Render("从本地文件导入 mihomo"), hint: "enter 导入", edit: acts["i"]},
+		{label: "更新通道", value: channelLabel(settings.Core.Channel), hint: "enter 切换（切换后下载升级）", step: func(int) tea.Cmd { return p.toggleChannel() }},
 		{label: "下载镜像", value: mirror, hint: "enter 修改", edit: p.editMirror},
-		{label: "存放位置", value: coreLocationLabel(settings.Core.Location) + styleDim.Render("  数据目录剩余 "+freeLabel(ws.FreeSpace())), hint: "闪存小的路由器可改为压缩存放或只放内存；←→ 切换", step: p.cycleCoreLocation},
+		{label: "存放位置", value: coreLocationLabel(settings.Core.Location) + styleDim.Render("  数据目录剩余 "+freeLabel(ws.FreeSpace())), hint: "闪存小的路由器可改为压缩存放或只放内存；enter 切换", step: p.cycleCoreLocation},
 		{label: "托管方式", value: s.core.kind.Label()},
-		{label: "运行状态", value: state, hint: "在 1 状态 面板按 s 启停"},
+		{label: "运行状态", value: state, hint: "enter 启停", edit: func() tea.Cmd { return toggleCore(s) }},
 	}
 	if s.core.kind != "process" {
-		items = append(items, settingItem{label: "开机自启", value: onOff(s.core.autoStart), hint: "←→ 切换", step: func(int) tea.Cmd { return p.toggleAutoStart() }})
+		items = append(items, settingItem{label: "开机自启", value: onOff(s.core.autoStart), hint: "enter 切换", step: func(int) tea.Cmd { return p.toggleAutoStart() }})
 	}
 	return append(items, settingItem{label: "内核日志", value: s.core.logHint})
 }
@@ -524,10 +509,14 @@ func (p *settingsPanel) resourceItems() []settingItem {
 			panel += "  " + styleWarn.Render("需要在“接管”里开启 TCP 控制接口才能访问")
 		}
 	}
-	return append(items,
-		settingItem{label: "资源下载", value: mirror, hint: "←→ 切换（使用内核的下载镜像）", step: func(int) tea.Cmd { return p.toggleResourceMirror() }},
-		settingItem{label: "Web 面板", value: panel, hint: "←→ 切换 · P 在线更新到最新版 · 访问地址运行 tlash web 查看", step: p.switchDashboard},
+	items = append(items,
+		settingItem{label: "资源下载", value: mirror, hint: "enter 切换（使用内核的下载镜像）", step: func(int) tea.Cmd { return p.toggleResourceMirror() }},
+		settingItem{label: "Web 面板", value: panel, hint: "enter 切换 · 访问地址运行 tlash web 查看", step: p.switchDashboard},
 	)
+	if settings.Managed.Dashboard != "" {
+		items = append(items, settingItem{label: "更新面板", value: styleDim.Render("在线更新到最新版"), hint: "enter 更新", edit: acts["P"]})
+	}
+	return items
 }
 
 func (p *settingsPanel) resourceActions() []action {
@@ -631,9 +620,9 @@ func (p *settingsPanel) taskItems() []settingItem {
 		geo = fmt.Sprintf("每 %s 小时", strconv.FormatFloat(iv.Hours(), 'f', -1, 64))
 	}
 	items := []settingItem{
-		{label: "状态", value: state, hint: "←→ 切换", step: func(int) tea.Cmd { return p.toggleTasks() }},
+		{label: "状态", value: state, hint: "enter 切换", step: func(int) tea.Cmd { return p.toggleTasks() }},
 		{label: "GEO 自动更新", value: geo, hint: "enter 修改", edit: p.editGeoInterval},
-		{label: "订阅自动更新", value: styleDim.Render("在 2 订阅 面板按 m 为每个订阅设置间隔")},
+		{label: "订阅自动更新", value: styleDim.Render("在 2 订阅 面板为每个订阅设置间隔")},
 	}
 	if len(st.taskLog) == 0 {
 		items = append(items, settingItem{label: "最近记录", value: styleDim.Render("暂无"), hint: "R 立即执行一次", edit: acts["R"]})
@@ -686,7 +675,7 @@ func (p *settingsPanel) envItems() []settingItem {
 	on := p.state.loginEnv
 	return []settingItem{
 		{label: "当前终端", value: styleAccent.Render(`eval "$(tlash env)"`), hint: `取消：eval "$(tlash env --unset)"`},
-		{label: "登录时自动设置", value: onOff(on), hint: "←→ 切换（写入 " + workspace.LoginEnvPath + "）", step: func(int) tea.Cmd { return p.toggleLoginEnv() }},
+		{label: "登录时自动设置", value: onOff(on), hint: "enter 切换（写入 " + workspace.LoginEnvPath + "）", step: func(int) tea.Cmd { return p.toggleLoginEnv() }},
 	}
 }
 
@@ -703,18 +692,7 @@ func (p *settingsPanel) toggleLoginEnv() tea.Cmd {
 
 func (p *settingsPanel) toolItems() []settingItem {
 	c := p.sess.client
-	var items []settingItem
-	if ws := p.sess.ws; ws != nil {
-		items = append(items, settingItem{label: "自动测速", value: onOff(!ws.Settings().AutoDelayTestOff),
-			hint: "代理组面板停在某个组上时，超过 10 分钟没测过就自动测速；←→ 切换", step: func(int) tea.Cmd {
-				off := !ws.Settings().AutoDelayTestOff
-				if err := ws.UpdateSettings(func(s *appsettings.Settings) { s.AutoDelayTestOff = off }); err != nil {
-					return notifyErr("保存失败", err)
-				}
-				return notify("自动测速已" + map[bool]string{true: "关闭", false: "开启"}[off])
-			}})
-	}
-	return append(items, []settingItem{
+	return []settingItem{
 		{label: "DNS 查询", value: styleDim.Render("通过内核解析域名，结果反映当前 DNS 配置"), hint: "enter 查询", edit: func() tea.Cmd {
 			return showForm(newInputForm("DNS 查询", func(v []string) tea.Cmd {
 				name, qtype := v[0], strings.ToUpper(v[1])
@@ -733,7 +711,7 @@ func (p *settingsPanel) toolItems() []settingItem {
 		{label: "清空 DNS 缓存", value: "", hint: "enter 清空", edit: func() tea.Cmd {
 			return apiCall("清空失败", "已清空 DNS 缓存", func(ctx context.Context) error { return c.FlushDNS(ctx) })
 		}},
-	}...)
+	}
 }
 
 func renderDNSResult(msg dnsQueryMsg) string {

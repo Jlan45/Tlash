@@ -135,7 +135,7 @@ func TestExternalCoreKeyboardFlow(t *testing.T) {
 	// Settings → tools: DNS query via a popup form.
 	press(app, panelKey(t, app, "设置"), "enter", "enter")
 	typeText(app, "localhost")
-	press(app, "enter", "enter")
+	press(app, "enter")
 	if out = screen(app); !strings.Contains(out, "localhost A") {
 		t.Fatalf("dns result missing:\n%s", out)
 	}

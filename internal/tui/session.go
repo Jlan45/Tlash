@@ -115,8 +115,10 @@ func notifyErr(prefix string, err error) tea.Cmd {
 type confirmMsg struct {
 	prompt string
 	onYes  func() tea.Cmd
-	// onNo, if set, runs when the user declines (n / esc).
+	// onNo, if set, runs when the user declines (n / esc / selecting 取消).
 	onNo func() tea.Cmd
+	// cursor: 0 = 确认, 1 = 取消.
+	cursor int
 }
 
 // askChoice is askConfirm with an action for "no" too.

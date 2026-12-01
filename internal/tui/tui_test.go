@@ -306,7 +306,7 @@ func TestRateBoxPinnedBottomLeft(t *testing.T) {
 	}
 }
 
-// Inside the main panel ←/→ switch tabs; esc returns to the side list.
+// Inside the main panel ←/→ move across tabs and ← from tab 0 returns to the side list.
 func TestMainArrowsSwitchTabs(t *testing.T) {
 	ep, _ := mihomoapi.ParseEndpoint("127.0.0.1:1")
 	app := New(Options{Client: mihomoapi.New(ep, ""), DelayTest: mihomoapi.DelayTest{URL: "http://x", Timeout: time.Second}})
@@ -318,23 +318,23 @@ func TestMainArrowsSwitchTabs(t *testing.T) {
 	if !app.inMain || tab() != 1 {
 		t.Fatalf("right: inMain=%v tab=%d", app.inMain, tab())
 	}
-	press(app, "l") // wraps around
-	if tab() != 0 {
-		t.Fatalf("l should wrap to 0, got %d", tab())
+	press(app, "l") // stays on last tab
+	if tab() != 1 || !app.inMain {
+		t.Fatalf("l at last tab should stay on 1, got inMain=%v tab=%d", app.inMain, tab())
 	}
 	press(app, "left")
-	if tab() != 1 || !app.inMain {
-		t.Fatalf("left: inMain=%v tab=%d", app.inMain, tab())
+	if tab() != 0 || !app.inMain {
+		t.Fatalf("left from tab 1: inMain=%v tab=%d", app.inMain, tab())
 	}
-	press(app, "esc")
+	press(app, "left") // from tab 0 returns to side list
 	if app.inMain {
-		t.Fatal("esc should return to the side list")
+		t.Fatal("left from tab 0 should return to the side list")
 	}
 	press(app, "left") // on the side, ← does nothing
 	if app.inMain || app.cur().title() != "状态" {
 		t.Fatalf("side left: inMain=%v panel=%s", app.inMain, app.cur().title())
 	}
-	press(app, "right") // on the side, → enters the main panel instead of switching panels
+	press(app, "right") // on the side, → enters the main panel
 	if !app.inMain || app.cur().title() != "状态" {
 		t.Fatalf("side right: inMain=%v panel=%s", app.inMain, app.cur().title())
 	}
@@ -513,6 +513,22 @@ func TestNodeGrid(t *testing.T) {
 	if gp.nodes.cursor != 1 {
 		t.Fatalf("down: cursor %d", gp.nodes.cursor)
 	}
+	press(app, "right") // move right one column in the grid
+	if gp.nodes.cursor != 1+gp.gridRows {
+		t.Fatalf("right in grid: cursor %d, rows %d", gp.nodes.cursor, gp.gridRows)
+	}
+	press(app, "left") // move left back to column 0
+	if gp.nodes.cursor != 1 {
+		t.Fatalf("left in grid: cursor %d", gp.nodes.cursor)
+	}
+	press(app, "left") // at column 0: exits to left side panel
+	if app.inMain {
+		t.Fatal("left at column 0 should exit to side panel")
+	}
+	press(app, "right") // re-enter main panel
+	if !app.inMain {
+		t.Fatal("right should re-enter main panel")
+	}
 	press(app, "pgdown") // one column down the list
 	if gp.nodes.cursor != 1+gp.gridRows {
 		t.Fatalf("pgdown: cursor %d, rows %d", gp.nodes.cursor, gp.gridRows)
@@ -524,7 +540,7 @@ func TestNodeGrid(t *testing.T) {
 	assertFits(t, app, "grid")
 }
 
-func TestAutoDelayTestOncePerGroup(t *testing.T) {
+func TestGroupsDoNotAutoDelayTest(t *testing.T) {
 	dir, _ := os.MkdirTemp("", "tla")
 	defer os.RemoveAll(dir)
 	ws, _ := workspace.Open(dir)
@@ -533,29 +549,54 @@ func TestAutoDelayTestOncePerGroup(t *testing.T) {
 	app.Update(teaWindowSize(120, 30))
 	app.broadcast(proxiesMsg{proxies: manyNodes(3)})
 	gp := app.panels[2].(*groupsPanel)
-	app.broadcast(statusMsg{})
-	if gp.testing["选择"] {
-		t.Fatal("tested while not focused")
-	}
 	press(app, panelKey(t, app, "代理组"))
-	app.broadcast(statusMsg{})
-	if !gp.testing["选择"] {
-		t.Fatal("focused stale group not tested")
+	for range 10 {
+		app.broadcast(statusMsg{})
 	}
-	delete(gp.testing, "选择") // as if the test finished
-	app.broadcast(statusMsg{})
 	if gp.testing["选择"] {
-		t.Fatal("retested within the window")
-	}
-	gp.lastTested["选择"] = time.Now().Add(-time.Hour)
-	_ = ws.UpdateSettings(func(s *appsettings.Settings) { s.AutoDelayTestOff = true })
-	app.broadcast(statusMsg{})
-	if gp.testing["选择"] {
-		t.Fatal("tested although auto test is off")
+		t.Fatal("proxy group was auto delay-tested on display")
 	}
 }
 
-func TestSettingsArrowsAndRemovedKeys(t *testing.T) {
+func TestProfilesAddRowAndFormArrowsEnter(t *testing.T) {
+	dir, _ := os.MkdirTemp("", "tlp")
+	defer os.RemoveAll(dir)
+	ws, err := workspace.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := New(Options{Client: ws.Client(), Workspace: ws, DelayTest: mihomoapi.DelayTest{URL: "http://x", Timeout: time.Second}})
+	defer app.Close()
+	app.Update(teaWindowSize(120, 30))
+
+	// Focus 订阅: empty list still shows dedicated "+ 添加订阅" and "+ 导入本地配置" rows.
+	press(app, panelKey(t, app, "订阅"))
+	out := screen(app)
+	if !strings.Contains(out, "+ 添加订阅") || !strings.Contains(out, "+ 导入本地配置") {
+		t.Fatalf("profiles panel missing add rows:\n%s", out)
+	}
+	// Enter on "+ 添加订阅" opens the popup form directly.
+	press(app, "enter")
+	if app.form == nil || app.form.title != "添加订阅" {
+		t.Fatalf("enter on + 添加订阅 did not open form: %+v", app.form)
+	}
+	// Up/down switch fields, and enter submits immediately from any field.
+	var submitted []string
+	app.form.onSubmit = func(v []string) tea.Cmd { submitted = v; return nil }
+	app.Update(tea.PasteMsg{Content: "https://example.com/sub"})
+	press(app, "down")
+	app.Update(tea.PasteMsg{Content: "测试订阅"})
+	press(app, "up")
+	press(app, "enter")
+	if app.form != nil {
+		t.Fatal("enter did not submit and close form")
+	}
+	if len(submitted) < 2 || submitted[0] != "https://example.com/sub" || submitted[1] != "测试订阅" {
+		t.Fatalf("submitted = %q", submitted)
+	}
+}
+
+func TestSettingsEnterAndLeftReturn(t *testing.T) {
 	dir, _ := os.MkdirTemp("", "tls")
 	defer os.RemoveAll(dir)
 	ws, err := workspace.Open(dir)
@@ -597,85 +638,67 @@ func TestSettingsArrowsAndRemovedKeys(t *testing.T) {
 		}
 	}
 
-	// 内核: ←/→ switches 更新通道 and 存放位置; ←/→ on 下载镜像 does nothing while enter opens form.
-	press(app, panelKey(t, app, "设置"), "enter", "down", "down") // cursor on 更新通道
-	press(app, "right")
+	// 内核: enter switches 更新通道 and 存放位置; ← returns to side list without mutating.
+	press(app, panelKey(t, app, "设置"), "right", "down", "down", "down") // cursor on 更新通道
+	press(app, "enter")
 	if got := ws.Settings().Core.Channel; got != appsettings.ChannelAlpha {
-		t.Fatalf("channel after → = %s, want alpha", got)
-	}
-	press(app, "left")
-	if got := ws.Settings().Core.Channel; got != appsettings.ChannelStable {
-		t.Fatalf("channel after ← = %s, want stable", got)
-	}
-	press(app, "down", "right", "left") // 下载镜像: ←/→ must not open form
-	if app.form != nil {
-		t.Fatal("←/→ opened form on text setting")
+		t.Fatalf("channel after enter = %s, want alpha", got)
 	}
 	press(app, "enter")
+	if got := ws.Settings().Core.Channel; got != appsettings.ChannelStable {
+		t.Fatalf("channel after 2nd enter = %s, want stable", got)
+	}
+	press(app, "left") // returns to side list, must not mutate channel
+	if app.inMain || ws.Settings().Core.Channel != appsettings.ChannelStable {
+		t.Fatalf("left in settings: inMain=%v channel=%s", app.inMain, ws.Settings().Core.Channel)
+	}
+	press(app, "right", "down", "enter") // 下载镜像: enter opens form
 	if app.form == nil {
 		t.Fatal("enter did not open mirror form")
 	}
-	press(app, "esc", "down", "right") // 存放位置
+	press(app, "esc", "down", "enter") // 存放位置
 	if got := ws.Settings().Core.Location; got != appsettings.CoreCompressed {
-		t.Fatalf("core location after → = %q", got)
-	}
-	press(app, "left")
-	if got := ws.Settings().Core.Location; got != appsettings.CoreInData {
-		t.Fatalf("core location after ← = %q", got)
+		t.Fatalf("core location after enter = %q", got)
 	}
 
-	// 接管: ←/→ steps enum in both directions and toggles bool.
-	press(app, "esc", "down", "enter")
-	press(app, "down", "right") // 允许局域网: default false -> true
+	// 接管: enter toggles bool and cycles enum.
+	press(app, "left", "down", "right")
+	press(app, "down", "enter") // 允许局域网: default false -> true
 	if v := ws.Settings().Managed.AllowLan; v == nil || !*v {
-		t.Fatalf("AllowLan after → = %v", v)
+		t.Fatalf("AllowLan after enter = %v", v)
 	}
-	press(app, "down", "down", "down", "left") // 日志级别: info -> debug
-	if v := ws.Settings().Managed.LogLevel; v == nil || *v != "debug" {
-		t.Fatalf("LogLevel after ← = %v", v)
-	}
-	press(app, "right", "right") // debug -> info -> warning
+	press(app, "down", "down", "down", "enter") // 日志级别: info -> warning
 	if v := ws.Settings().Managed.LogLevel; v == nil || *v != "warning" {
-		t.Fatalf("LogLevel after →→ = %v", v)
+		t.Fatalf("LogLevel after enter = %v", v)
 	}
 
-	// DNS: ←/→ on 状态 turns takeover on, second ←/→ asks confirm before handing back.
-	press(app, "esc", "down", "down", "enter", "right") // TUN -> DNS, enter, →
+	// DNS: enter on 状态 turns takeover on, second enter asks confirm; ←/→ + enter selects button.
+	press(app, "left", "down", "down", "right", "enter") // TUN -> DNS, right, enter
 	if ws.Settings().Managed.DNS == nil {
-		t.Fatal("DNS takeover not enabled by →")
+		t.Fatal("DNS takeover not enabled by enter")
 	}
-	press(app, "right")
+	press(app, "enter")
 	if app.confirm == nil {
 		t.Fatal("handing back DNS did not ask confirmation")
 	}
-	press(app, "n")
+	press(app, "right", "enter") // select 取消 and confirm
 	if ws.Settings().Managed.DNS == nil {
-		t.Fatal("n should keep DNS takeover")
+		t.Fatal("selecting 取消 should keep DNS takeover")
 	}
-	press(app, "left", "y")
+	press(app, "enter", "enter") // default 确认 and confirm
 	if ws.Settings().Managed.DNS != nil {
-		t.Fatal("y did not hand back DNS")
+		t.Fatal("confirming did not hand back DNS")
 	}
 
-	// 资源: ←/→ toggles 资源下载 and cycles Web 面板.
+	// 资源: enter toggles 资源下载 and cycles Web 面板.
 	_ = ws.UpdateSettings(func(s *appsettings.Settings) { s.Mirror = "https://ghfast.top/" })
-	press(app, "esc", "down", "down", "enter", "down", "right") // 资源 -> 资源下载
+	press(app, "left", "down", "down", "right", "down", "enter") // 资源 -> 资源下载
 	if got := ws.Settings().Managed.ResourceMirror; got != "https://ghfast.top/" {
-		t.Fatalf("ResourceMirror after → = %q", got)
+		t.Fatalf("ResourceMirror after enter = %q", got)
 	}
-	press(app, "down", "right") // Web 面板: "" -> zashboard
+	press(app, "down", "enter") // Web 面板: "" -> zashboard
 	if got := ws.Settings().Managed.Dashboard; got != "zashboard" {
-		t.Fatalf("Dashboard after → = %q", got)
-	}
-	press(app, "left") // zashboard -> ""
-	if got := ws.Settings().Managed.Dashboard; got != "" {
-		t.Fatalf("Dashboard after ← = %q", got)
-	}
-
-	// 工具: ←/→ toggles 自动测速.
-	press(app, "esc", "G", "enter", "right")
-	if !ws.Settings().AutoDelayTestOff {
-		t.Fatal("AutoDelayTestOff not toggled by →")
+		t.Fatalf("Dashboard after enter = %q", got)
 	}
 }
 
@@ -770,7 +793,7 @@ func TestSettingsBusyGuardPreventsConcurrentReload(t *testing.T) {
 
 	app.sess.busy["core-config"] = "应用设置"
 	press(app, panelKey(t, app, "设置"), "down", "enter", "down") // 接管 → 允许局域网
-	_, cmd := app.Update(key("right"))
+	_, cmd := app.Update(key("enter"))
 	if v := ws.Settings().Managed.AllowLan; v == nil || *v {
 		t.Fatalf("AllowLan mutated while core-config busy: %v", v)
 	}

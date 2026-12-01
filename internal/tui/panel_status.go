@@ -26,6 +26,7 @@ type statusPanel struct {
 	exitIP   *exitIPMsg
 	checking bool
 	config   fileCache
+	infoActs cursorList
 }
 
 func newStatusPanel(sess *session, logs *logView) *statusPanel {
@@ -78,21 +79,31 @@ func (p *statusPanel) update(msg tea.Msg) tea.Cmd {
 	return nil
 }
 
-func (p *statusPanel) interactive(tab int) bool { return tab == statusTabLogs }
+func (p *statusPanel) interactive(tab int) bool {
+	return tab == statusTabOverview || tab == statusTabLogs
+}
 
 func (p *statusPanel) capturing() bool { return p.logs.capturing() }
 
 func (p *statusPanel) paste(msg tea.PasteMsg) tea.Cmd { return p.logs.paste(msg) }
 
 func (p *statusPanel) mainKey(tab int, msg tea.KeyPressMsg) (tea.Cmd, bool) {
-	if tab == statusTabLogs {
+	switch tab {
+	case statusTabOverview:
+		return nil, p.infoActs.key(msg, len(p.actions()))
+	case statusTabLogs:
 		return p.logs.key(msg)
 	}
 	return nil, false
 }
 
 func (p *statusPanel) mainActions(tab int) []action {
-	if tab == statusTabLogs {
+	switch tab {
+	case statusTabOverview:
+		return []action{{"enter", "执行选中操作", func() tea.Cmd {
+			return runCursorAction(p.actions(), &p.infoActs)
+		}}}
+	case statusTabLogs:
 		return p.logs.actions()
 	}
 	return nil
@@ -153,16 +164,22 @@ func (p *statusPanel) renderMain(tab, w, h int, focused bool) string {
 		}
 		return styleDim.Render("# "+p.sess.ws.ConfigPath+"（订阅 + 覆写 + 接管设置）") + "\n" + content
 	}
-	return p.overview(w, h)
+	return p.overview(w, h, focused)
 }
 
-func (p *statusPanel) overview(w, h int) string {
+func (p *statusPanel) overview(w, h int, focused bool) string {
 	s := p.sess
 	var b strings.Builder
 	row := func(label, value string) { b.WriteString(styleDim.Render(padRight(label, 10)) + value + "\n") }
 
 	if s.ws != nil && s.core.known && !s.connected {
-		return p.setupChecklist(&b, row)
+		out := p.setupChecklist(&b, row)
+		acts := p.actions()
+		if len(acts) > 0 {
+			used := strings.Count(out, "\n") + 2
+			out += "\n" + styleTitle.Render("操作") + "\n" + renderActionRows(acts, &p.infoActs, w, max(h-used, 1), focused)
+		}
+		return out
 	}
 	if !s.connected {
 		row("内核", styleBad.Render("● 未连接"))
@@ -209,6 +226,12 @@ func (p *statusPanel) overview(w, h int) string {
 		row("", styleDim.Render("直连 ")+p.exitIP.direct.label())
 	default:
 		row("出口 IP", styleDim.Render("按 i 检测（经 "+exitIPService+"）"))
+	}
+
+	acts := p.actions()
+	if len(acts) > 0 {
+		b.WriteString("\n" + styleTitle.Render("操作") + "\n")
+		b.WriteString(renderActionRows(acts, &p.infoActs, w, len(acts), focused) + "\n")
 	}
 
 	// The chart takes whatever vertical space remains.

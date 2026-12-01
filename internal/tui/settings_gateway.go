@@ -124,12 +124,12 @@ func (p *settingsPanel) gatewayItems() []settingItem {
 		exclude = strings.Join(g.ExcludeAddrs, ", ")
 	}
 	items := []settingItem{
-		{label: "模式", value: state, hint: "←→ 切换 · 开启后 60 秒内确认", step: p.stepTunMode},
-		{label: "协议栈", value: g.Stack, hint: "mixed 兼顾性能与兼容；←→ 切换", step: p.cycleStack},
-		{label: "IP 协议", value: ipLabel, hint: "←→ 切换", step: func(int) tea.Cmd {
+		{label: "模式", value: state, hint: "enter 切换 · 开启后 60 秒内确认", step: p.stepTunMode},
+		{label: "协议栈", value: g.Stack, hint: "mixed 兼顾性能与兼容；enter 切换", step: p.cycleStack},
+		{label: "IP 协议", value: ipLabel, hint: "enter 切换", step: func(int) tea.Cmd {
 			return p.updateGateway("IP 协议已切换", func(gw *appsettings.Gateway) { gw.IPv6 = !gw.IPv6 })
 		}},
-		{label: "大陆 IP", value: cn, hint: "←→ 切换", step: func(int) tea.Cmd {
+		{label: "大陆 IP", value: cn, hint: "enter 切换", step: func(int) tea.Cmd {
 			return p.updateGateway("大陆 IP 处理方式已切换", func(gw *appsettings.Gateway) { gw.BypassCN = !gw.BypassCN })
 		}},
 		{label: "排除地址", value: exclude, hint: "enter 修改 · 这些地址不经过代理", edit: func() tea.Cmd {
@@ -139,7 +139,7 @@ func (p *settingsPanel) gatewayItems() []settingItem {
 		}},
 	}
 	if g.IsGateway() {
-		items = append(items, settingItem{label: "代理范围", value: scope, hint: "←→ 切换黑白名单", step: func(int) tea.Cmd {
+		items = append(items, settingItem{label: "代理范围", value: scope, hint: "enter 切换黑白名单", step: func(int) tea.Cmd {
 			return p.updateGateway("代理范围已切换", func(gw *appsettings.Gateway) {
 				if gw.DeviceMode == appsettings.DeviceModeSelected {
 					gw.DeviceMode = appsettings.DeviceModeAll

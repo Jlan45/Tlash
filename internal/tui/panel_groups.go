@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -15,9 +14,6 @@ import (
 
 // Re-fetch every N status messages while focused; /proxies can be large on big subscriptions.
 const groupsRefreshEvery = 5
-
-// autoTestAfter is how stale a group's delays may get before focusing it tests them again.
-const autoTestAfter = 10 * time.Minute
 
 const (
 	groupsTabNodes = iota
@@ -47,21 +43,22 @@ type groupsPanel struct {
 	nodes   cursorList
 	// nodesFor is the group the node cursor belongs to; switching groups resets it.
 	nodesFor string
-	// lastTested is when each group was last delay-tested (manually or automatically).
-	lastTested map[string]time.Time
-	// gridRows is how many rows one grid column had at the last render (for page keys).
+	// infoActs is the cursor over group actions in the 信息 tab.
+	infoActs cursorList
+	// gridRows and gridCols record the node grid dimensions at the last render.
 	gridRows int
+	gridCols int
 }
 
 func newGroupsPanel(sess *session) *groupsPanel {
-	return &groupsPanel{sess: sess, testing: map[string]bool{}, lastTested: map[string]time.Time{}}
+	return &groupsPanel{sess: sess, testing: map[string]bool{}}
 }
 
 func (p *groupsPanel) title() string            { return "代理组" }
 func (p *groupsPanel) tabs() []string           { return []string{"节点", "信息"} }
 func (p *groupsPanel) filterHint() string       { return "过滤节点名" }
 func (p *groupsPanel) activate() tea.Cmd        { return p.fetch() }
-func (p *groupsPanel) interactive(tab int) bool { return tab == groupsTabNodes }
+func (p *groupsPanel) interactive(tab int) bool { return tab == groupsTabNodes || tab == groupsTabInfo }
 
 func (p *groupsPanel) fetch() tea.Cmd {
 	c := p.sess.client
@@ -115,15 +112,9 @@ func (p *groupsPanel) update(msg tea.Msg) tea.Cmd {
 	case statusMsg:
 		if p.sess.activePanel == p.title() {
 			p.ticks++
-			var cmds []tea.Cmd
 			if p.ticks%groupsRefreshEvery == 0 {
-				cmds = append(cmds, p.fetch())
+				return p.fetch()
 			}
-			// Checked every tick, so only a group the cursor rests on gets tested.
-			if g, ok := p.current(); ok && p.autoTestOn() && time.Since(p.lastTested[g.Name]) > autoTestAfter {
-				cmds = append(cmds, p.testGroup(g.Name))
-			}
-			return tea.Batch(cmds...)
 		}
 	}
 	return nil
@@ -160,7 +151,6 @@ func (p *groupsPanel) testGroup(name string) tea.Cmd {
 		return nil
 	}
 	p.testing[name] = true
-	p.lastTested[name] = time.Now()
 	c, t := p.sess.client, p.delayTestFor(name)
 	return func() tea.Msg {
 		_, err := c.GroupDelay(context.Background(), name, t)
@@ -202,8 +192,13 @@ func (p *groupsPanel) actions() []action {
 	}, acts...)
 }
 
-// mainActions are node-level actions in the 节点 tab.
+// mainActions are node-level actions in the 节点 tab, or group actions in the 信息 tab.
 func (p *groupsPanel) mainActions(tab int) []action {
+	if tab == groupsTabInfo {
+		return []action{{"enter", "执行选中操作", func() tea.Cmd {
+			return runCursorAction(p.actions(), &p.infoActs)
+		}}}
+	}
 	if tab != groupsTabNodes {
 		return nil
 	}
@@ -265,6 +260,9 @@ func (p *groupsPanel) testNode() tea.Cmd {
 }
 
 func (p *groupsPanel) mainKey(tab int, msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if tab == groupsTabInfo {
+		return nil, p.infoActs.key(msg, len(p.actions()))
+	}
 	if tab != groupsTabNodes {
 		return nil, false
 	}
@@ -273,20 +271,37 @@ func (p *groupsPanel) mainKey(tab int, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return nil, false
 	}
 	n := len(p.members(g))
-	// In the grid, page keys jump a whole column.
+	rows := max(p.gridRows, 1)
+	cols := max(p.gridCols, 1)
+	// In the grid, ←/→ move across columns (leaving to side panel or next tab at the edges),
+	// and page keys jump a whole column.
 	switch msg.String() {
+	case "left", "h":
+		if cols >= 2 {
+			perPage := rows * cols
+			if col := (p.nodes.cursor % perPage) / rows; col > 0 {
+				p.nodes.move(-rows, n)
+				return nil, true
+			}
+		}
+		return nil, false
+	case "right", "l":
+		if cols >= 2 {
+			perPage := rows * cols
+			if col := (p.nodes.cursor % perPage) / rows; col < cols-1 && p.nodes.cursor+rows < n {
+				p.nodes.move(rows, n)
+				return nil, true
+			}
+		}
+		return nil, false
 	case "pgdown", "ctrl+d":
-		p.nodes.move(max(p.gridRows, 1), n)
+		p.nodes.move(rows, n)
 		return nil, true
 	case "pgup", "ctrl+u":
-		p.nodes.move(-max(p.gridRows, 1), n)
+		p.nodes.move(-rows, n)
 		return nil, true
 	}
 	return nil, p.nodes.key(msg, n)
-}
-
-func (p *groupsPanel) autoTestOn() bool {
-	return p.sess.ws == nil || !p.sess.ws.Settings().AutoDelayTestOff
 }
 
 func (p *groupsPanel) updateProviders() tea.Cmd {
@@ -335,12 +350,18 @@ func (p *groupsPanel) renderMain(tab, w, h int, focused bool) string {
 		}
 	}
 	if tab == groupsTabInfo {
-		return p.groupInfo(g)
+		info := p.groupInfo(g)
+		acts := p.actions()
+		if len(acts) == 0 {
+			return info
+		}
+		used := strings.Count(info, "\n") + 2
+		return info + "\n" + styleTitle.Render("操作") + "\n" + renderActionRows(acts, &p.infoActs, w, max(h-used, 1), focused)
 	}
 
 	header := styleBold.Render(g.Name) + styleDim.Render(fmt.Sprintf("  %s · %d 个节点 · 排序 %s", g.Type, len(g.All), p.sort.label()))
 	if !focused {
-		header += styleDim.Render("  · enter 进入后选择节点")
+		header += styleDim.Render("  · → / enter 进入选择节点")
 	}
 	members := p.members(g)
 	nameW := 8
@@ -354,7 +375,7 @@ func (p *groupsPanel) renderMain(tab, w, h int, focused bool) string {
 	cols := (w + 2) / (cellW + 2)
 	if cols < 2 || len(members) <= bodyH {
 		// One column fits everything (or there's no room for two): keep type and UDP.
-		p.gridRows = bodyH
+		p.gridRows, p.gridCols = bodyH, 1
 		nameW = min(nameW, 40, max(w-30, 8))
 		rows := make([]string, len(members))
 		for i, m := range members {
@@ -365,10 +386,10 @@ func (p *groupsPanel) renderMain(tab, w, h int, focused bool) string {
 	return header + p.renderGrid(g, members, gridName, cellW, cols, bodyH, focused)
 }
 
-// renderGrid lays nodes out column by column, a page at a time, so ↑/↓ walk the list in
-// order and ←/→ stay free for switching tabs.
+// renderGrid lays nodes out column by column, a page at a time, so ↑/↓ walk a column and
+// ←/→ move across columns.
 func (p *groupsPanel) renderGrid(g mihomoapi.Proxy, members []string, nameW, cellW, cols, rows int, focused bool) string {
-	p.gridRows = rows
+	p.gridRows, p.gridCols = rows, cols
 	p.nodes.clamp(len(members))
 	perPage := rows * cols
 	page := p.nodes.cursor / perPage

@@ -80,12 +80,7 @@ func (f *inputForm) update(msg tea.KeyPressMsg) (cmd tea.Cmd, done bool) {
 		return f.setFocus(f.focus + 1), false
 	case "shift+tab", "up":
 		return f.setFocus(f.focus - 1), false
-	case "enter":
-		if f.focus < len(f.fields)-1 {
-			return f.setFocus(f.focus + 1), false
-		}
-		return f.onSubmit(f.values()), true
-	case "ctrl+s":
+	case "enter", "ctrl+s":
 		return f.onSubmit(f.values()), true
 	}
 	cur := &f.fields[f.focus]
@@ -124,7 +119,7 @@ func (f *inputForm) view(w int) string {
 		if fl.toggle {
 			val = "[" + fl.input.Value() + "]"
 			if i == f.focus {
-				val = styleSelected.Render(val) + styleDim.Render("  空格切换")
+				val = styleSelected.Render(val) + styleDim.Render("  ←/→ 或空格切换")
 			}
 		} else {
 			val = fl.input.View()
@@ -139,10 +134,10 @@ func (f *inputForm) view(w int) string {
 			b.WriteString(strings.Repeat(" ", labelW+4) + styleDim.Render(fl.hint) + "\n")
 		}
 	}
-	b.WriteString("\n" + renderHints([]hint{{"tab", "下一项"}, {"enter", "下一项 / 提交"}, {"ctrl+s", "提交"}, {"esc", "取消"}}))
+	b.WriteString("\n" + renderHints([]hint{{"↑/↓", "切换项"}, {"enter", "确认保存"}, {"esc", "取消"}}))
 	return b.String()
 }
 
 func (f *inputForm) hints() []hint {
-	return []hint{{"tab", "下一项"}, {"ctrl+s", "提交"}, {"esc", "取消"}}
+	return []hint{{"↑/↓", "切换项"}, {"enter", "确认保存"}, {"esc", "取消"}}
 }

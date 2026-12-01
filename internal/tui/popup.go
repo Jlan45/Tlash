@@ -81,6 +81,15 @@ func overlay(bg, box string, w, h int) string {
 	).Render()
 }
 
-func renderConfirm(prompt string) string {
-	return popupBox(prompt+"\n\n"+renderHints([]hint{{"y", "确认"}, {"n", "取消"}}), colorWarn)
+func renderConfirm(prompt string, cursor int) string {
+	yes, no := " 确认 ", " 取消 "
+	if cursor == 0 {
+		yes = styleSelected.Render(yes)
+		no = styleDim.Render(no)
+	} else {
+		yes = styleDim.Render(yes)
+		no = styleSelected.Render(no)
+	}
+	buttons := yes + "   " + no
+	return popupBox(prompt+"\n\n"+buttons+"\n\n"+renderHints([]hint{{"←/→", "选择"}, {"enter", "确认"}, {"esc", "取消"}}), colorWarn)
 }

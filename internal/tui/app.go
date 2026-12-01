@@ -37,6 +37,10 @@ func isSummary(p panel) bool {
 // paster receives bracketed-paste text for a text field inside the main panel.
 type paster interface{ paste(tea.PasteMsg) tea.Cmd }
 
+// sideEnterer is implemented by panels that have side-list rows whose Enter key
+// triggers an action directly (e.g. "+ 添加订阅") instead of focusing the main panel.
+type sideEnterer interface{ sideEnter() (tea.Cmd, bool) }
+
 type notification struct {
 	text    string
 	isErr   bool
@@ -236,7 +240,19 @@ func (a *App) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	case a.confirm != nil:
 		c := a.confirm
 		switch key {
-		case "y", "Y", "enter":
+		case "left", "h":
+			c.cursor = 0
+		case "right", "l":
+			c.cursor = 1
+		case "enter":
+			a.confirm = nil
+			if c.cursor == 0 {
+				return c.onYes()
+			}
+			if c.onNo != nil {
+				return c.onNo()
+			}
+		case "y", "Y":
 			a.confirm = nil
 			return c.onYes()
 		case "n", "N", "esc", "q":
@@ -374,6 +390,11 @@ func (a *App) handleSideKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "end", "G":
 		ls.move(n, n)
 	case "enter":
+		if se, ok := p.(sideEnterer); ok {
+			if cmd, handled := se.sideEnter(); handled {
+				return cmd
+			}
+		}
 		a.inMain = true
 	case "/":
 		if p.filterHint() != "" {
@@ -401,9 +422,16 @@ func (a *App) handleMainKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	switch msg.String() {
 	case "left", "h":
-		return a.switchTab(-1)
+		if tab > 0 {
+			return a.switchTab(-1)
+		}
+		a.inMain = false
+		return nil
 	case "right", "l":
-		return a.switchTab(1)
+		if tab < len(p.tabs())-1 {
+			return a.switchTab(1)
+		}
+		return nil
 	}
 	if !p.interactive(tab) && a.scrollMain(msg.String()) {
 		return nil
@@ -550,7 +578,7 @@ func (a *App) render() string {
 
 	switch {
 	case a.confirm != nil:
-		screen = overlay(screen, renderConfirm(a.confirm.prompt), a.width, a.height)
+		screen = overlay(screen, renderConfirm(a.confirm.prompt, a.confirm.cursor), a.width, a.height)
 	case a.form != nil:
 		screen = overlay(screen, popupBox(a.form.view(min(a.width-10, 80)), colorAccent), a.width, a.height)
 	case a.menu != nil:
@@ -748,7 +776,9 @@ func (a *App) renderStatusBar() string {
 	tail = append(tail, hint{"x", "全部操作"}, hint{"?", "帮助"})
 	var head []hint
 	if a.inMain {
-		head = append(head, hint{"esc", "返回"})
+		head = append(head, hint{"←/esc", "返回"})
+	} else {
+		head = append(head, hint{"↑↓←→", "移动"}, hint{"enter", "确认"})
 	}
 	budget := a.width - rightW - 2 - ansi.StringWidth(renderHints(tail))
 	for _, ac := range a.contextActions() {
@@ -802,13 +832,13 @@ func (a *App) renderHelp() string {
 	}
 	lines = append(lines, "", styleTitle.Render("全局"), "")
 	for _, g := range []hint{
-		{"↑/↓ tab shift+tab", "切换左侧面板（↑/↓ 到头自动跨面板）"},
-		{"→ l（左侧）", "进入主面板"},
+		{"↑/↓/←/→", "移动光标（左侧 ↑/↓ 自动跨面板，→ 进入主面板，← 返回左侧）"},
+		{"enter", "确认 / 进入 / 执行选中项"},
+		{"←/→（主面板内）", "切换标签或节点列；首标签按 ← 返回左侧"},
+		{"esc", "返回左侧 / 关闭弹窗"},
 		{fmt.Sprintf("1-%d", len(a.panels)), "直接聚焦面板"},
-		{"j/k ↑/↓ g/G", "移动 / 首尾"},
-		{"enter / esc", "进入主面板 / 返回左侧"},
+		{"j/k h/l g/G", "Vim 方向键 / 首尾"},
 		{"[ ]", "切换主面板标签"},
-		{"←/→ h/l（主面板内）", "切换标签（设置项内 ←/→ 切换值）"},
 		{"/", "过滤当前列表"},
 		{"x", "当前可用操作菜单"},
 		{"+ / _", "屏幕模式：普通 / 主面板加宽 / 全屏"},

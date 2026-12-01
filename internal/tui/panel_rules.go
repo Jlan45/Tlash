@@ -35,16 +35,19 @@ type rulesPanel struct {
 	loadErr   error
 	ticks     int
 	provList  cursorList
+	infoActs  cursorList
 }
 
 func newRulesPanel(sess *session) *rulesPanel { return &rulesPanel{sess: sess} }
 
-func (p *rulesPanel) title() string            { return "规则" }
-func (p *rulesPanel) badge() string            { return fmt.Sprintf("%d", len(p.rules)) }
-func (p *rulesPanel) tabs() []string           { return []string{"详情", "规则集"} }
-func (p *rulesPanel) filterHint() string       { return "过滤规则内容 / 类型 / 目标" }
-func (p *rulesPanel) activate() tea.Cmd        { return p.fetch() }
-func (p *rulesPanel) interactive(tab int) bool { return tab == rulesTabProviders }
+func (p *rulesPanel) title() string      { return "规则" }
+func (p *rulesPanel) badge() string      { return fmt.Sprintf("%d", len(p.rules)) }
+func (p *rulesPanel) tabs() []string     { return []string{"详情", "规则集"} }
+func (p *rulesPanel) filterHint() string { return "过滤规则内容 / 类型 / 目标" }
+func (p *rulesPanel) activate() tea.Cmd  { return p.fetch() }
+func (p *rulesPanel) interactive(tab int) bool {
+	return tab == rulesTabDetail || tab == rulesTabProviders
+}
 
 func (p *rulesPanel) fetch() tea.Cmd {
 	c := p.sess.client
@@ -163,11 +166,16 @@ func (p *rulesPanel) actions() []action {
 }
 
 func (p *rulesPanel) mainActions(tab int) []action {
+	if tab == rulesTabDetail {
+		return []action{{"enter", "执行选中操作", func() tea.Cmd {
+			return runCursorAction(p.actions(), &p.infoActs)
+		}}}
+	}
 	if tab != rulesTabProviders {
 		return nil
 	}
 	c := p.sess.client
-	return []action{{"u", "更新选中规则集", func() tea.Cmd {
+	updateSelected := func() tea.Cmd {
 		p.provList.clamp(len(p.providers))
 		if len(p.providers) == 0 {
 			return nil
@@ -176,14 +184,21 @@ func (p *rulesPanel) mainActions(tab int) []action {
 		return p.sess.job("rule-providers", "更新规则集", func(ctx context.Context) (string, error) {
 			return name + " 已更新", c.UpdateRuleProvider(ctx, name)
 		}, p.fetch())
-	}}}
+	}
+	return []action{
+		{"enter", "更新选中规则集", updateSelected},
+		{"u", "更新选中规则集", updateSelected},
+	}
 }
 
 func (p *rulesPanel) mainKey(tab int, msg tea.KeyPressMsg) (tea.Cmd, bool) {
-	if tab != rulesTabProviders {
-		return nil, false
+	switch tab {
+	case rulesTabDetail:
+		return nil, p.infoActs.key(msg, len(p.actions()))
+	case rulesTabProviders:
+		return nil, p.provList.key(msg, len(p.providers))
 	}
-	return nil, p.provList.key(msg, len(p.providers))
+	return nil, false
 }
 
 func (p *rulesPanel) renderMain(tab, w, h int, focused bool) string {
@@ -243,5 +258,11 @@ func (p *rulesPanel) renderMain(tab, w, h int, focused bool) string {
 			}
 		}
 	}
-	return b.String()
+	info := b.String()
+	acts := p.actions()
+	if len(acts) == 0 {
+		return info
+	}
+	used := strings.Count(info, "\n") + 2
+	return info + "\n" + styleTitle.Render("操作") + "\n" + renderActionRows(acts, &p.infoActs, w, max(h-used, 1), focused)
 }

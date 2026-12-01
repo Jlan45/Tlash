@@ -32,13 +32,25 @@ type profilesPanel struct {
 	profiles []profile.Profile
 	loadErr  error
 	content  fileCache
+	infoActs cursorList
 }
 
 func newProfilesPanel(sess *session) *profilesPanel { return &profilesPanel{sess: sess} }
 
-func (p *profilesPanel) title() string     { return "订阅" }
-func (p *profilesPanel) tabs() []string    { return []string{"信息", "内容"} }
-func (p *profilesPanel) activate() tea.Cmd { return p.reload() }
+func (p *profilesPanel) title() string            { return "订阅" }
+func (p *profilesPanel) tabs() []string           { return []string{"信息", "内容"} }
+func (p *profilesPanel) activate() tea.Cmd        { return p.reload() }
+func (p *profilesPanel) interactive(tab int) bool { return tab == 0 }
+
+func (p *profilesPanel) sideEnter() (tea.Cmd, bool) {
+	switch p.ls.cursor {
+	case len(p.profiles):
+		return showForm(p.addRemoteForm()), true
+	case len(p.profiles) + 1:
+		return showForm(p.importForm()), true
+	}
+	return nil, false
+}
 
 func (p *profilesPanel) reload() tea.Cmd {
 	store := p.sess.ws.Profiles
@@ -59,7 +71,7 @@ func (p *profilesPanel) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case profilesMsg:
 		p.profiles, p.loadErr = msg.profiles, msg.err
-		p.ls.clamp(len(p.profiles))
+		p.ls.clamp(len(p.profiles) + 2)
 	case editorDoneMsg:
 		if msg.err != nil {
 			return notifyErr("编辑器退出异常", msg.err)
@@ -111,6 +123,32 @@ func (p *profilesPanel) actions() []action {
 			})
 		}},
 	}, acts...)
+}
+
+func (p *profilesPanel) mainProfileActions() []action {
+	switch p.ls.cursor {
+	case len(p.profiles):
+		return []action{{"a", "添加订阅链接", func() tea.Cmd { return showForm(p.addRemoteForm()) }}}
+	case len(p.profiles) + 1:
+		return []action{{"i", "导入本地配置", func() tea.Cmd { return showForm(p.importForm()) }}}
+	}
+	return p.actions()
+}
+
+func (p *profilesPanel) mainKey(tab int, msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if tab != 0 {
+		return nil, false
+	}
+	return nil, p.infoActs.key(msg, len(p.mainProfileActions()))
+}
+
+func (p *profilesPanel) mainActions(tab int) []action {
+	if tab != 0 {
+		return nil
+	}
+	return []action{{"enter", "执行选中操作", func() tea.Cmd {
+		return runCursorAction(p.mainProfileActions(), &p.infoActs)
+	}}}
 }
 
 func (p *profilesPanel) updateAll() tea.Cmd {
@@ -212,8 +250,8 @@ func expandHome(path string) string {
 func (p *profilesPanel) rows(w int) []string {
 	active := p.sess.ws.Settings().ActiveProfile
 	nameW := max(w-16, 6)
-	out := make([]string, len(p.profiles))
-	for i, pr := range p.profiles {
+	out := make([]string, 0, len(p.profiles)+2)
+	for _, pr := range p.profiles {
 		mark := " "
 		if pr.ID == active {
 			mark = styleAccent.Render("●")
@@ -227,8 +265,10 @@ func (p *profilesPanel) rows(w int) []string {
 		default:
 			info = styleDim.Render(agoLabel(pr.UpdatedAt))
 		}
-		out[i] = mark + " " + padRight(ansi.Truncate(pr.Name, nameW, "…"), nameW) + " " + info
+		out = append(out, mark+" "+padRight(ansi.Truncate(pr.Name, nameW, "…"), nameW)+" "+info)
 	}
+	out = append(out, styleAccent.Render("+ 添加订阅"))
+	out = append(out, styleDim.Render("+ 导入本地配置"))
 	return out
 }
 
@@ -249,7 +289,20 @@ func (p *profilesPanel) renderMain(tab, w, h int, focused bool) string {
 	}
 	cur, ok := p.current()
 	if !ok {
-		return styleDim.Render("还没有订阅。按 a 添加订阅链接，或按 i 导入本地配置文件。")
+		if tab == 1 {
+			return styleDim.Render("选中已有订阅后可查看原始内容")
+		}
+		var title, desc string
+		if p.ls.cursor == len(p.profiles)+1 {
+			title = "导入本地配置"
+			desc = "从本地路径导入 Clash / mihomo YAML 配置文件。"
+		} else {
+			title = "添加订阅"
+			desc = "添加远程订阅链接（Clash / mihomo 格式）。"
+		}
+		acts := p.mainProfileActions()
+		return styleTitle.Render(title) + "\n\n" + styleDim.Render(desc) + "\n\n" +
+			renderActionRows(acts, &p.infoActs, w, max(h-5, 1), focused)
 	}
 	if tab == 1 {
 		path := p.sess.ws.Profiles.ContentPath(cur.ID)
@@ -259,7 +312,10 @@ func (p *profilesPanel) renderMain(tab, w, h int, focused bool) string {
 		}
 		return styleDim.Render("# "+path+"（原始订阅，Tlash 不改动；e 用编辑器打开）") + "\n" + content
 	}
-	return p.detail(cur)
+	info := p.detail(cur)
+	acts := p.mainProfileActions()
+	used := strings.Count(info, "\n") + 2
+	return info + "\n" + styleTitle.Render("操作") + "\n" + renderActionRows(acts, &p.infoActs, w, max(h-used, 1), focused)
 }
 
 func (p *profilesPanel) detail(pr profile.Profile) string {

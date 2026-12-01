@@ -38,21 +38,39 @@ type connRow struct {
 // connectionsPanel shows the snapshot the status poll fetches every second.
 type connectionsPanel struct {
 	panelBase
-	sess   *session
-	all    []connRow
-	prev   map[string]mihomoapi.Connection
-	prevAt time.Time
-	paused bool
-	sort   connSort
-	selID  string
+	sess     *session
+	all      []connRow
+	prev     map[string]mihomoapi.Connection
+	prevAt   time.Time
+	paused   bool
+	sort     connSort
+	selID    string
+	infoActs cursorList
 }
 
 func newConnectionsPanel(sess *session) *connectionsPanel { return &connectionsPanel{sess: sess} }
 
-func (p *connectionsPanel) title() string      { return "连接" }
-func (p *connectionsPanel) badge() string      { return fmt.Sprintf("%d", len(p.all)) }
-func (p *connectionsPanel) tabs() []string     { return []string{"详情", "全部连接"} }
-func (p *connectionsPanel) filterHint() string { return "过滤主机 / 规则 / 节点 / 进程" }
+func (p *connectionsPanel) title() string            { return "连接" }
+func (p *connectionsPanel) badge() string            { return fmt.Sprintf("%d", len(p.all)) }
+func (p *connectionsPanel) tabs() []string           { return []string{"详情", "全部连接"} }
+func (p *connectionsPanel) filterHint() string       { return "过滤主机 / 规则 / 节点 / 进程" }
+func (p *connectionsPanel) interactive(tab int) bool { return tab == 0 }
+
+func (p *connectionsPanel) mainKey(tab int, msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	if tab != 0 {
+		return nil, false
+	}
+	return nil, p.infoActs.key(msg, len(p.actions()))
+}
+
+func (p *connectionsPanel) mainActions(tab int) []action {
+	if tab != 0 {
+		return nil
+	}
+	return []action{{"enter", "执行选中操作", func() tea.Cmd {
+		return runCursorAction(p.actions(), &p.infoActs)
+	}}}
+}
 
 func (p *connectionsPanel) update(msg tea.Msg) tea.Cmd {
 	if _, ok := msg.(statusMsg); ok && !p.paused && p.sess.connected {
@@ -187,8 +205,14 @@ func (p *connectionsPanel) renderMain(tab, w, h int, focused bool) string {
 	if p.paused {
 		head = styleWarn.Render("已暂停刷新（space 继续）") + "\n\n"
 	}
-	return head + connDetail(cur.conn) + "\n" +
+	info := head + connDetail(cur.conn) + "\n" +
 		styleDim.Render(fmt.Sprintf("实时速率  ↓ %s  ↑ %s", formatSpeed(cur.downSpeed), formatSpeed(cur.upSpeed)))
+	acts := p.actions()
+	if len(acts) == 0 {
+		return info
+	}
+	used := strings.Count(info, "\n") + 3
+	return info + "\n\n" + styleTitle.Render("操作") + "\n" + renderActionRows(acts, &p.infoActs, w, max(h-used, 1), focused)
 }
 
 // table is every visible connection in columns, for wide terminals.

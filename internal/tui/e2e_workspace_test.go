@@ -68,7 +68,7 @@ rules:
 	// 2. Subscriptions: i imports a profile; the first one becomes active.
 	press(app, panelKey(t, app, "订阅"), "i")
 	typeText(app, profilePath)
-	press(app, "enter", "enter")
+	press(app, "enter")
 	if out = screen(app); !strings.Contains(out, "● 机场") {
 		t.Fatalf("profile not imported/active:\n%s", out)
 	}
@@ -221,8 +221,8 @@ func TestGatewayConfirmFlow(t *testing.T) {
 	}
 	t.Logf("TUN category:\n%s", out)
 
-	// Enter the main panel; ← wraps from 关闭 to 本机 + 局域网（网关）, and n rolls back.
-	press(app, "enter", "left")
+	// Enter the main panel; enter advances from 关闭 to 仅本机, and n rolls back.
+	press(app, "enter", "enter")
 	if app.confirm == nil || !strings.Contains(screen(app), "按 n 立即回滚") {
 		t.Fatalf("no keep-or-rollback prompt:\n%s", screen(app))
 	}
@@ -234,8 +234,8 @@ func TestGatewayConfirmFlow(t *testing.T) {
 		t.Fatalf("ip_forward after rollback = %q", b)
 	}
 
-	// → switches to 仅本机, y keeps it without enabling ip_forward.
-	press(app, "right", "y")
+	// enter switches to 仅本机, y keeps it without enabling ip_forward.
+	press(app, "enter", "y")
 	if ws.Settings().Gateway.Mode() != appsettings.TunLocal {
 		t.Fatalf("y did not keep local mode: %s", ws.Settings().Gateway.Mode())
 	}
@@ -243,8 +243,8 @@ func TestGatewayConfirmFlow(t *testing.T) {
 		t.Fatalf("local mode changed ip_forward = %q", b)
 	}
 
-	// → advances to 本机 + 局域网（网关）, y keeps it.
-	press(app, "right", "y")
+	// enter advances to 本机 + 局域网（网关）, y keeps it.
+	press(app, "enter", "y")
 	if !ws.Settings().Gateway.IsGateway() {
 		t.Fatal("y did not keep the gateway")
 	}
@@ -256,10 +256,10 @@ func TestGatewayConfirmFlow(t *testing.T) {
 		t.Fatalf("overview lacks TUN state:\n%s", out)
 	}
 
-	// Add a device by hand via the a menu, then turn TUN off via → and confirm.
+	// Add a device by hand via the a menu, then turn TUN off via enter and confirm.
 	press(app, panelKey(t, app, "设置"), "a", "m")
 	typeText(app, "AA:BB:CC:DD:EE:01")
-	press(app, "tab")
+	press(app, "down")
 	typeText(app, "tv")
 	press(app, "enter")
 	if g := ws.Settings().Gateway; len(g.Devices) != 1 || g.Devices[0].MAC != "aa:bb:cc:dd:ee:01" {
@@ -268,7 +268,7 @@ func TestGatewayConfirmFlow(t *testing.T) {
 	if cfg, _ := os.ReadFile(ws.ConfigPath); !strings.Contains(string(cfg), "aa:bb:cc:dd:ee:01") {
 		t.Fatal("device not in running config")
 	}
-	press(app, "enter", "right", "y")
+	press(app, "enter", "enter", "y")
 	if ws.Settings().Gateway.Enabled {
 		t.Fatal("TUN still on after disabling")
 	}
