@@ -693,15 +693,33 @@ func TestSettingsEnterAndLeftReturn(t *testing.T) {
 		t.Fatal("confirming did not hand back DNS")
 	}
 
-	// 资源: enter toggles 资源下载 and cycles Web 面板.
+	// 资源: enter toggles 资源下载.
 	_ = ws.UpdateSettings(func(s *appsettings.Settings) { s.Mirror = "https://ghfast.top/" })
 	press(app, "left", "down", "down", "right", "down", "enter") // 资源 -> 资源下载
 	if got := ws.Settings().Managed.ResourceMirror; got != "https://ghfast.top/" {
 		t.Fatalf("ResourceMirror after enter = %q", got)
 	}
-	press(app, "down", "enter") // Web 面板: "" -> zashboard
+
+	// Web 面板: enabling Web UI automatically turns on HTTP controller (0.0.0.0:9090).
+	press(app, "left", "down", "right", "down", "enter") // Web 面板 -> Web UI 面板: "" -> zashboard
 	if got := ws.Settings().Managed.Dashboard; got != "zashboard" {
 		t.Fatalf("Dashboard after enter = %q", got)
+	}
+	if got := ws.Settings().Managed.ExternalController; got != "0.0.0.0:9090" {
+		t.Fatalf("ExternalController not auto-enabled: %q", got)
+	}
+	// Editing HTTP 控制接口 accepts bare port "9091" and normalizes to "0.0.0.0:9091".
+	press(app, "up", "enter")
+	if app.form == nil || app.form.title != "HTTP 控制接口" {
+		t.Fatalf("expected HTTP 控制接口 form, got %+v", app.form)
+	}
+	app.form.fields[0].input.SetValue("9091")
+	press(app, "enter")
+	if got := ws.Settings().Managed.ExternalController; got != "0.0.0.0:9091" {
+		t.Fatalf("ExternalController after 9091 = %q", got)
+	}
+	if out := screen(app); !strings.Contains(out, "http://0.0.0.0:9091") || !strings.Contains(out, "API 密钥") {
+		t.Fatalf("Web 面板 screen missing controller or secret:\n%s", out)
 	}
 }
 

@@ -106,6 +106,7 @@ func newSettingsPanel(sess *session) *settingsPanel {
 			{name: "DNS", items: func() []settingItem { return p.takeoverItems(dnsRows, "dns") }},
 			{name: "嗅探", items: func() []settingItem { return p.takeoverItems(snifferRows, "sniffer") }},
 			{name: "资源", items: p.resourceItems, actions: p.resourceActions},
+			{name: "Web 面板", items: p.webItems, actions: p.webActions},
 			{name: "定时任务", items: p.taskItems, actions: p.taskActions},
 			{name: "环境变量", items: p.envItems},
 		}
@@ -526,21 +527,9 @@ func (p *settingsPanel) resourceItems() []settingItem {
 	if settings.Managed.ResourceMirror != "" {
 		mirror = settings.Managed.ResourceMirror
 	}
-	panel := dashboardLabel(settings.Managed.Dashboard)
-	if settings.Managed.Dashboard != "" {
-		if c := settings.Managed.ExternalController; c != "" {
-			panel += "  " + styleAccent.Render("http://"+c+"/ui")
-		} else {
-			panel += "  " + styleWarn.Render("需要在“接管”里开启 TCP 控制接口才能访问")
-		}
-	}
 	items = append(items,
 		settingItem{label: "资源下载", value: mirror, hint: "enter 切换（使用内核的下载镜像）", step: func(int) tea.Cmd { return p.toggleResourceMirror() }},
-		settingItem{label: "Web 面板", value: panel, hint: "enter 切换 · 访问地址运行 tlash web 查看", step: p.switchDashboard},
 	)
-	if settings.Managed.Dashboard != "" {
-		items = append(items, settingItem{label: "更新面板", value: styleDim.Render("在线更新到最新版"), hint: "enter 更新", edit: acts["P"]})
-	}
 	return items
 }
 
@@ -559,6 +548,53 @@ func (p *settingsPanel) resourceActions() []action {
 				return "GEO 数据库已更新", nil
 			})
 		}},
+	}
+}
+
+func (p *settingsPanel) webItems() []settingItem {
+	ws := p.sess.ws
+	m := ws.Settings().Managed
+	acts := map[string]func() tea.Cmd{}
+	for _, a := range p.webActions() {
+		acts[a.key] = a.run
+	}
+	ctrl := styleDim.Render("关闭")
+	if m.ExternalController != "" {
+		ctrl = styleOK.Render("● ") + "http://" + m.ExternalController
+	}
+	secret := m.Secret
+	if secret == "" {
+		secret = styleDim.Render("（开启时自动生成）")
+	}
+	items := []settingItem{
+		{label: "HTTP 控制接口", value: ctrl, hint: "enter 修改（如 0.0.0.0:9090 或 127.0.0.1:9090，留空关闭）", edit: p.editHTTPController},
+		{label: "Web UI 面板", value: dashboardLabel(m.Dashboard), hint: "enter 切换（开启时自动开启 HTTP 控制接口）", step: p.switchDashboard},
+		{label: "API 密钥", value: secret, hint: "enter 修改（留空重新随机生成）", edit: p.editAPISecret},
+	}
+	if m.ExternalController != "" {
+		acc := ws.WebAccess()
+		switch {
+		case acc.LocalURL != "":
+			items = append(items, settingItem{label: "访问地址", value: styleAccent.Render(acc.LocalURL), hint: "SSH 隧道：" + acc.Tunnel})
+		case len(acc.URLs) > 0:
+			for i, u := range acc.URLs {
+				label := ""
+				if i == 0 {
+					label = "访问地址"
+				}
+				items = append(items, settingItem{label: label, value: styleAccent.Render(u), hint: "后端地址为去掉末尾 /ui"})
+			}
+		}
+	}
+	if m.Dashboard != "" {
+		items = append(items, settingItem{label: "更新 Web 面板", value: styleDim.Render("在线更新到最新版"), hint: "enter 更新", edit: acts["P"]})
+	}
+	return items
+}
+
+func (p *settingsPanel) webActions() []action {
+	ws, sess := p.sess.ws, p.sess
+	return []action{
 		{"P", "在线更新 Web 面板到最新版", func() tea.Cmd {
 			name := ws.Settings().Managed.Dashboard
 			if name == "" {
@@ -577,6 +613,60 @@ func (p *settingsPanel) resourceActions() []action {
 			}, p.refresh())
 		}},
 	}
+}
+
+func (p *settingsPanel) editHTTPController() tea.Cmd {
+	ws, sess := p.sess.ws, p.sess
+	cur := ws.Settings().Managed.ExternalController
+	return showForm(newInputForm("HTTP 控制接口", func(v []string) tea.Cmd {
+		addr, err := normalizeControllerAddr(v[0])
+		if err != nil {
+			return notify(err.Error())
+		}
+		if text, busy := coreConfigBusy(sess); busy {
+			return notify(text + "，请稍候")
+		}
+		return sess.job("core-config", "应用 HTTP 控制接口", func(ctx context.Context) (string, error) {
+			enableUI := addr != "" && ws.Settings().Managed.Dashboard == ""
+			if enableUI {
+				if err := ws.UpdateSettings(func(s *appsettings.Settings) { s.Managed.Dashboard = webui.Name }); err != nil {
+					return "", err
+				}
+				if _, embedded := webui.Embedded(); embedded {
+					if err := ws.EnsureDashboard(); err != nil {
+						return "", err
+					}
+				}
+			}
+			err := ws.UpdateManaged(ctx, func(m *appsettings.Managed) {
+				m.ExternalController = addr
+				if addr != "" && m.Secret == "" {
+					m.Secret = appsettings.RandomSecret()
+				}
+				if enableUI {
+					m.Dashboard = webui.Name
+				}
+			})
+			if err != nil {
+				return "", err
+			}
+			if addr == "" {
+				return "已关闭 HTTP 控制接口", nil
+			}
+			return "HTTP 控制接口已监听 http://" + addr, nil
+		}, p.refresh(), sess.refreshAll())
+	}).addText("监听地址", cur, "0.0.0.0:9090", "支持 0.0.0.0:9090（局域网）、127.0.0.1:9090（本机）或仅填端口 9090；留空关闭"))
+}
+
+func (p *settingsPanel) editAPISecret() tea.Cmd {
+	ws := p.sess.ws
+	return showForm(newInputForm("API 密钥", func(v []string) tea.Cmd {
+		sec := strings.TrimSpace(v[0])
+		if sec == "" {
+			sec = appsettings.RandomSecret()
+		}
+		return applyManaged(p.sess, "API 密钥已更新", func(m *appsettings.Managed) { m.Secret = sec })
+	}).addText("密钥", ws.Settings().Managed.Secret, "留空则随机生成", "用于 HTTP 控制接口和 Web UI 登录鉴权"))
 }
 
 func (p *settingsPanel) toggleResourceMirror() tea.Cmd {
@@ -606,13 +696,27 @@ func (p *settingsPanel) switchDashboard(delta int) tea.Cmd {
 	n := len(dashboards)
 	next := dashboards[(idx+delta%n+n)%n]
 	return sess.job("ui-update", "切换 Web 面板", func(ctx context.Context) (string, error) {
-		if err := ws.UpdateManaged(ctx, func(m *appsettings.Managed) { m.Dashboard = next }); err != nil {
-			return "", err
-		}
+		// Extract the embedded dashboard before reloading mihomo so /ui is ready immediately.
 		if _, embedded := webui.Embedded(); next == webui.Name && embedded {
+			if err := ws.UpdateSettings(func(s *appsettings.Settings) { s.Managed.Dashboard = next }); err != nil {
+				return "", err
+			}
 			if err := ws.EnsureDashboard(); err != nil {
 				return "", err
 			}
+		}
+		if err := ws.UpdateManaged(ctx, func(m *appsettings.Managed) {
+			m.Dashboard = next
+			if next != "" && m.ExternalController == "" {
+				m.ExternalController = "0.0.0.0:9090"
+			}
+			if m.ExternalController != "" && m.Secret == "" {
+				m.Secret = appsettings.RandomSecret()
+			}
+		}); err != nil {
+			return "", err
+		}
+		if _, embedded := webui.Embedded(); next == webui.Name && embedded {
 			return "Web 面板：" + dashboardLabel(next), nil
 		}
 		if next != "" && sess.core.running {

@@ -100,7 +100,7 @@ func (w *Workspace) WebAccess() WebAccess {
 	m := w.Settings().Managed
 	acc := WebAccess{Dashboard: m.Dashboard, Controller: m.ExternalController, Secret: m.Secret}
 	if acc.Dashboard == "" {
-		acc.Problems = append(acc.Problems, "还没有选择 Web 面板：在 设置 → 资源 → Web 面板 按 w 选择 metacubexd 或 zashboard")
+		acc.Problems = append(acc.Problems, "还没有选择 Web 面板：在 设置 → Web 面板 → Web UI 面板 按 enter 选择 zashboard 或 metacubexd")
 	} else {
 		dir := w.DashboardDir(acc.Dashboard)
 		_, err := os.Stat(filepath.Join(dir, "index.html"))
@@ -116,7 +116,7 @@ func (w *Workspace) WebAccess() WebAccess {
 		}
 	}
 	if acc.Controller == "" {
-		acc.Problems = append(acc.Problems, "TCP 控制接口未开启：在 设置 → 接管 → TCP 控制接口 填 127.0.0.1:9090（仅本机，配合 SSH 隧道）或 0.0.0.0:9090（局域网可访问）")
+		acc.Problems = append(acc.Problems, "HTTP 控制接口未开启：在 设置 → Web 面板 → HTTP 控制接口 填 0.0.0.0:9090（局域网可访问）或 127.0.0.1:9090（仅本机，配合 SSH 隧道）")
 		return acc
 	}
 	host, port, err := net.SplitHostPort(acc.Controller)

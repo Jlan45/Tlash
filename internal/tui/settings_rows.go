@@ -35,47 +35,35 @@ var managedRows = []managedRow{
 	boolRow("统一延迟", func(m *appsettings.Managed) **bool { return &m.UnifiedDelay }),
 	boolRow("TCP 并发", func(m *appsettings.Managed) **bool { return &m.TCPConcurrent }),
 	stringRow("进程匹配", "", []string{"off", "strict", "always"}, func(m *appsettings.Managed) **string { return &m.FindProcessMode }),
-	{
-		label: "TCP 控制接口",
-		hint:  "供 Web 面板使用，如 127.0.0.1:9090；留空关闭。公网监听务必配合密钥",
-		get: func(m appsettings.Managed) (string, bool) {
-			if m.ExternalController == "" {
-				return "关闭", true
-			}
-			return m.ExternalController, true
-		},
-		set: func(m *appsettings.Managed, v string) error {
-			if v == "关闭" {
-				v = ""
-			}
-			m.ExternalController = v
-			if v != "" && m.Secret == "" {
-				m.Secret = appsettings.RandomSecret()
-			}
-			return nil
-		},
-	},
-	{
-		label: "API 密钥",
-		hint:  "TCP 控制接口的 secret；留空则随机生成",
-		get: func(m appsettings.Managed) (string, bool) {
-			return maskSecret(m.Secret), true
-		},
-		set: func(m *appsettings.Managed, v string) error {
-			if v == "" || v == maskSecret(m.Secret) {
-				v = appsettings.RandomSecret()
-			}
-			m.Secret = v
-			return nil
-		},
-	},
 }
 
-func maskSecret(s string) string {
-	if len(s) <= 4 {
-		return strings.Repeat("*", len(s))
+// normalizeControllerAddr turns user input like "9090", ":9090", or "http://0.0.0.0:9090/"
+// into a valid mihomo external-controller host:port address (empty disables it).
+func normalizeControllerAddr(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" || v == "关闭" {
+		return "", nil
 	}
-	return "****" + s[len(s)-4:]
+	v = strings.TrimPrefix(v, "http://")
+	v = strings.TrimPrefix(v, "https://")
+	v = strings.TrimRight(v, "/")
+	if idx := strings.IndexByte(v, '/'); idx >= 0 {
+		v = v[:idx]
+	}
+	if port, err := strconv.Atoi(v); err == nil {
+		if port <= 0 || port > 65535 {
+			return "", fmt.Errorf("端口需要在 1-65535 之间")
+		}
+		return fmt.Sprintf("0.0.0.0:%d", port), nil
+	}
+	if strings.HasPrefix(v, ":") {
+		port, err := strconv.Atoi(v[1:])
+		if err != nil || port <= 0 || port > 65535 {
+			return "", fmt.Errorf("端口需要在 1-65535 之间")
+		}
+		return fmt.Sprintf("0.0.0.0:%d", port), nil
+	}
+	return v, nil
 }
 
 var dnsRows = []managedRow{
