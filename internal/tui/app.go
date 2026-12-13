@@ -133,8 +133,11 @@ func (a *App) Init() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Close stops background streams; call after the program exits.
-func (a *App) Close() { a.streams.stop() }
+// Close stops background streams and waits for in-flight save/apply jobs; call after the program exits.
+func (a *App) Close() {
+	a.streams.stop()
+	a.sess.waitJobs(30 * time.Second)
+}
 
 func (a *App) cur() panel { return a.panels[a.focus] }
 

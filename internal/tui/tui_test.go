@@ -675,12 +675,22 @@ func TestSettingsEnterAndLeftReturn(t *testing.T) {
 		t.Fatalf("LogLevel after enter = %v", v)
 	}
 
-	// DNS: enter on 状态 turns takeover on, second enter asks confirm; ←/→ + enter selects button.
+	// DNS: enter on 状态 turns takeover on, editing a DNS list row must not panic,
+	// and second enter on 状态 asks confirm; ←/→ + enter selects button.
 	press(app, "left", "down", "down", "right", "enter") // TUN -> DNS, right, enter
 	if ws.Settings().Managed.DNS == nil {
 		t.Fatal("DNS takeover not enabled by enter")
 	}
+	press(app, "down", "down", "down", "down", "down", "down", "enter") // 默认 DNS
+	if app.form == nil || app.form.title != "默认 DNS" {
+		t.Fatalf("expected 默认 DNS form, got %+v", app.form)
+	}
+	app.form.fields[0].input.SetValue("223.5.5.5, 114.114.114.114")
 	press(app, "enter")
+	if got := strings.Join(ws.Settings().Managed.DNS.DefaultNameserver, ","); got != "223.5.5.5,114.114.114.114" {
+		t.Fatalf("DefaultNameserver after edit = %q", got)
+	}
+	press(app, "g", "enter") // back to 状态, enter asks confirm
 	if app.confirm == nil {
 		t.Fatal("handing back DNS did not ask confirmation")
 	}
@@ -918,5 +928,38 @@ func TestURLTestSelectPinsEvenWhenAlreadyCurrent(t *testing.T) {
 	}
 	if got := ws.Settings().PinnedProxies["自动"]; got != "" {
 		t.Fatalf("PinnedProxies[自动] after unfix = %q, want empty", got)
+	}
+}
+
+func TestAllManagedDNSAndSnifferRowsEditWithoutPanic(t *testing.T) {
+	dir, _ := os.MkdirTemp("", "tlrows")
+	defer os.RemoveAll(dir)
+	ws, err := workspace.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ws.UpdateSettings(func(s *appsettings.Settings) {
+		s.Managed.DNS = appsettings.DefaultDNS()
+		s.Managed.Sniffer = appsettings.DefaultSniffer()
+	})
+	app := New(Options{Client: ws.Client(), Workspace: ws, DelayTest: mihomoapi.DelayTest{URL: "http://x", Timeout: time.Second}})
+	defer app.Close()
+	app.Update(teaWindowSize(120, 30))
+
+	for _, group := range [][]managedRow{managedRows, dnsRows, snifferRows} {
+		for _, r := range group {
+			if r.isBool || r.options != nil {
+				run(app, stepManaged(app.sess, r, 1))
+				continue
+			}
+			run(app, editManaged(app.sess, r))
+			if app.form == nil {
+				t.Fatalf("row %q did not open form", r.label)
+			}
+			press(app, "enter") // submits current value through probe + applyManaged
+			if app.form != nil {
+				t.Fatalf("row %q form did not close on enter", r.label)
+			}
+		}
 	}
 }

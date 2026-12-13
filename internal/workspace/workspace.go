@@ -227,6 +227,9 @@ func (w *Workspace) Generate() ([]byte, error) {
 }
 
 func (w *Workspace) applyLocked(ctx context.Context) error {
+	if err := w.EnsureDashboard(); err != nil {
+		return err
+	}
 	cfg, err := w.writeConfigLocked(ctx)
 	if err != nil {
 		return err
@@ -347,6 +350,10 @@ func (w *Workspace) Stop(ctx context.Context) error {
 func (w *Workspace) Restart(ctx context.Context) error {
 	w.opMu.Lock()
 	defer w.opMu.Unlock()
+	return w.restartLocked(ctx)
+}
+
+func (w *Workspace) restartLocked(ctx context.Context) error {
 	// Regenerate first, so a restart also picks up profile or Tlash changes (e.g. after an upgrade).
 	if err := w.EnsureDashboard(); err != nil {
 		return err

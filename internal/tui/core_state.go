@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -63,6 +64,8 @@ func (s *session) job(key, text string, fn func(ctx context.Context) (okText str
 	}
 	s.busy[key] = text
 	return func() tea.Msg {
+		s.jobs.Add(1)
+		defer s.jobs.Done()
 		okText, err := fn(context.Background())
 		cmds := []tea.Cmd{func() tea.Msg { return jobDoneMsg{key: key} }}
 		if err != nil {
@@ -75,6 +78,25 @@ func (s *session) job(key, text string, fn func(ctx context.Context) (okText str
 			cmds = append(cmds, notify(okText))
 		}
 		return tea.BatchMsg(append(cmds, then...))
+	}
+}
+
+// waitJobs waits up to timeout for in-flight background jobs to complete before process exit.
+func (s *session) waitJobs(timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		s.jobs.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return
+	case <-time.After(150 * time.Millisecond):
+		fmt.Fprintln(os.Stderr, "正在等待后台配置保存完成…")
+	}
+	select {
+	case <-done:
+	case <-time.After(timeout):
 	}
 }
 

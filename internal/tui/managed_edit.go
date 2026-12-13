@@ -170,7 +170,7 @@ func editManaged(sess *session, row managedRow) tea.Cmd {
 		hint = strings.TrimSpace(hint + "  多项用逗号分隔")
 	}
 	return showForm(newInputForm(row.label, func(v []string) tea.Cmd {
-		var probe appsettings.Managed
+		probe := appsettings.Managed{DNS: &appsettings.DNS{}, Sniffer: &appsettings.Sniffer{}}
 		if err := row.set(&probe, v[0]); err != nil {
 			return notifyErr(row.label, err)
 		}

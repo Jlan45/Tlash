@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -23,6 +24,8 @@ type session struct {
 	core coreState
 	// busy maps a job key to its status-bar text while it runs.
 	busy map[string]string
+	// jobs tracks in-flight background jobs so exiting waits for saves/restarts to finish.
+	jobs sync.WaitGroup
 	// activePanel is the title of the focused panel.
 	activePanel string
 

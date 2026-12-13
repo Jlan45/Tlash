@@ -35,7 +35,22 @@ func (w *Workspace) UpdateManaged(ctx context.Context, fn func(*appsettings.Mana
 		s.Managed = cloneManaged(s.Managed)
 		fn(&s.Managed)
 	})
-	if err := w.applyLocked(ctx); err != nil {
+	next := w.Settings().Managed
+	// mihomo only binds external-controller / secret / external-ui at startup, not on PUT /configs.
+	needsRestart := next.ExternalController != prev.ExternalController ||
+		next.Secret != prev.Secret ||
+		next.Dashboard != prev.Dashboard
+	var err error
+	if needsRestart {
+		if running, _ := w.Service().Running(ctx); running {
+			err = w.restartLocked(ctx)
+		} else {
+			err = w.applyLocked(ctx)
+		}
+	} else {
+		err = w.applyLocked(ctx)
+	}
+	if err != nil {
 		w.mutateSettings(func(s *appsettings.Settings) { s.Managed = prev })
 		return err
 	}

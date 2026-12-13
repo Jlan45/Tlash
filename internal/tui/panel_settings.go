@@ -627,23 +627,12 @@ func (p *settingsPanel) editHTTPController() tea.Cmd {
 			return notify(text + "，请稍候")
 		}
 		return sess.job("core-config", "应用 HTTP 控制接口", func(ctx context.Context) (string, error) {
-			enableUI := addr != "" && ws.Settings().Managed.Dashboard == ""
-			if enableUI {
-				if err := ws.UpdateSettings(func(s *appsettings.Settings) { s.Managed.Dashboard = webui.Name }); err != nil {
-					return "", err
-				}
-				if _, embedded := webui.Embedded(); embedded {
-					if err := ws.EnsureDashboard(); err != nil {
-						return "", err
-					}
-				}
-			}
 			err := ws.UpdateManaged(ctx, func(m *appsettings.Managed) {
 				m.ExternalController = addr
 				if addr != "" && m.Secret == "" {
 					m.Secret = appsettings.RandomSecret()
 				}
-				if enableUI {
+				if addr != "" && m.Dashboard == "" {
 					m.Dashboard = webui.Name
 				}
 			})
@@ -696,15 +685,6 @@ func (p *settingsPanel) switchDashboard(delta int) tea.Cmd {
 	n := len(dashboards)
 	next := dashboards[(idx+delta%n+n)%n]
 	return sess.job("ui-update", "切换 Web 面板", func(ctx context.Context) (string, error) {
-		// Extract the embedded dashboard before reloading mihomo so /ui is ready immediately.
-		if _, embedded := webui.Embedded(); next == webui.Name && embedded {
-			if err := ws.UpdateSettings(func(s *appsettings.Settings) { s.Managed.Dashboard = next }); err != nil {
-				return "", err
-			}
-			if err := ws.EnsureDashboard(); err != nil {
-				return "", err
-			}
-		}
 		if err := ws.UpdateManaged(ctx, func(m *appsettings.Managed) {
 			m.Dashboard = next
 			if next != "" && m.ExternalController == "" {
